@@ -1553,7 +1553,7 @@ const SERVICES = [
   // "assinatura-consulta-placas" de propósito: mexer no id quebraria o histórico
   // já gravado em queries/transactions e a coluna subscriptions.plan.
   { id:'assinatura-consulta-placas', name:'Veicular Completa', group:'Para os Despachantes', basePrice:0, noMarkup:true, inputType:'placa', icon:'🔎',
-    slowNote:'Consulta veicular nacional pela placa (dados do veículo, proprietário, data do último CRV e indicadores), com retorno em PDF no padrão MC Despachadoria. Incluída na Assinatura Coisas de Despachantes.',
+    slowNote:'Consulta veicular estadual (Detran) pela placa (dados do veículo, proprietário e indicadores), com retorno em PDF no padrão MC Despachadoria. Incluída na Assinatura Coisas de Despachantes.',
     modeloUrl:'/assets/modelo-consulta-placas.pdf', modeloLabel:'Veja modelo da consulta' },
   // Código de Segurança CRV incluído na assinatura — mesmo desenho do item acima:
   // usa a MESMA API do "Consulta Código Segurança CRV (PDF)" pago (despbrasil
@@ -14230,31 +14230,38 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       if (placa.length !== 7)
         return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
 
-      // Desde 23/11/2026 (dono) a Veicular Completa vem da Consulta Veicular
-      // Nacional da DirectData (mais completa: traz a data do último CRV), no
-      // lugar da Proprietário Atual da Datacube. Só vale com resultadoId 1.
-      const svcNac = DIRECTDATA_SVCS['dd-veicular-nacional'];
+      // Desde 30/11/2026 (dono) a Veicular Completa vem da Consulta Veicular
+      // Estadual (Detran) da DirectData; de 23/11 até ali era a Nacional. Só vale
+      // com resultadoId 1. A Estadual falha mais (resultadoId 21, não cobra),
+      // por isso a 2ª tentativa.
+      const svcEst = DIRECTDATA_SVCS['dd-veicular-estadual'];
       let resp;
-      try {
-        resp = await chamarDirectData(svcNac.endpoint, { Placa: placa });
-      } catch (e) {
-        console.error(`[${serviceId}] falha na DirectData:`, e.semChave ? 'sem DIRECTDATA_TOKEN' : e.message);
-        return res.status(502).json({ error: 'Erro ao consultar a API. Tente novamente. Nada foi descontado da sua cota.' });
+      for (let t = 1; t <= 2; t++) {
+        try {
+          resp = await chamarDirectData(svcEst.endpoint, { Placa: placa });
+        } catch (e) {
+          console.error(`[${serviceId}] falha na DirectData (tentativa ${t}/2):`, e.semChave ? 'sem DIRECTDATA_TOKEN' : e.message);
+          if (e.semChave || t === 2)
+            return res.status(502).json({ error: 'Erro ao consultar a API. Tente novamente. Nada foi descontado da sua cota.' });
+          continue;
+        }
+        if (resp.json?.metaDados?.resultadoId !== 21 && resp.status < 500) break;
+        if (t < 2) await new Promise(r => setTimeout(r, 3000));
       }
-      const metaNac = resp.json?.metaDados || {};
+      const metaEst = resp.json?.metaDados || {};
       const dcData = resp.json?.retorno;
-      await registrarConsumoDirectData({ serviceId, svc: svcNac, meta: metaNac, custo: metaNac.resultadoId === 1 ? svcNac.custo : 0, userId });
+      await registrarConsumoDirectData({ serviceId, svc: svcEst, meta: metaEst, custo: metaEst.resultadoId === 1 ? svcEst.custo : 0, userId });
       if (!resp.json)
         return res.status(502).json({ error: 'O sistema do fornecedor respondeu de forma inesperada. Nada foi descontado da sua cota.' });
-      if (metaNac.resultadoId !== 1 || !dcData || typeof dcData !== 'object' || !Object.keys(dcData).length) {
-        const msg = String(metaNac.mensagem || metaNac.resultado || '').trim();
-        return res.status(metaNac.resultadoId === 6 || metaNac.resultadoId === 1 ? 422 : 502)
+      if (metaEst.resultadoId !== 1 || !dcData || typeof dcData !== 'object' || !Object.keys(dcData).length) {
+        const msg = String(metaEst.mensagem || metaEst.resultado || '').trim();
+        return res.status(metaEst.resultadoId === 6 || metaEst.resultadoId === 1 ? 422 : 502)
           .json({ error: `${msg || 'Nenhum dado encontrado para essa placa.'} Nada foi descontado da sua cota.` });
       }
 
       let pdfBuf;
       try {
-        pdfBuf = await buildDirectDataPdfBuffer(service, metaNac, dcData, { placa });
+        pdfBuf = await buildDirectDataPdfBuffer(service, metaEst, dcData, { placa });
       } catch (e) {
         console.error(`[${serviceId}] erro ao gerar PDF:`, e.message);
         return res.status(500).json({ error: 'Erro ao gerar o PDF da consulta. Nada foi descontado da sua cota.' });
