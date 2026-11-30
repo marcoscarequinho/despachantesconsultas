@@ -14261,7 +14261,11 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
 
       let pdfBuf;
       try {
-        pdfBuf = await buildDirectDataPdfBuffer(service, metaEst, dcData, { placa });
+        // O "dataEmissaoCrv" da Estadual é a emissão do CRLV, não do CRV: no
+        // PDF sai com o nome certo (dono, 30/11/2026), na mesma posição.
+        const paraPdf = Object.fromEntries(Object.entries(dcData)
+          .map(([k, v]) => [k === 'dataEmissaoCrv' ? 'dataEmissaoCrlv' : k, v]));
+        pdfBuf = await buildDirectDataPdfBuffer(service, metaEst, paraPdf, { placa });
       } catch (e) {
         console.error(`[${serviceId}] erro ao gerar PDF:`, e.message);
         return res.status(500).json({ error: 'Erro ao gerar o PDF da consulta. Nada foi descontado da sua cota.' });
