@@ -1456,10 +1456,9 @@ const SERVICES = [
     modeloUrl:'/assets/modelo-atpve.pdf' },
   // Numero ATPVe Brasil — Consultas Fácil (despbrasil de reserva), PDF direto (ver NUMERO_ATPVE_BRASIL_SERVICE_ID).
   { id:NUMERO_ATPVE_BRASIL_SERVICE_ID,     name:'Numero ATPVe Brasil', group:'Débitos e Documentação', basePrice:19.99, noMarkup:true, inputType:'placa', icon:'🔢',
-    // Temporariamente fora desde 27/11/2026 (dono): Consultas Fácil sem saldo e
-    // despbrasil sem responder. Para religar, tirar o unavailable e voltar o
-    // aviso "A consulta pode levar até 3 minutos … Só é cobrada se o PDF sair."
-    unavailable:true, slowNote:'Numero ATPVe Brasil temporariamente fora.' },
+    // Fora de 27/11 a 30/11/2026 (Consultas Fácil sem saldo e despbrasil sem
+    // responder); religado pelo dono.
+    slowNote:'A consulta pode levar até 3 minutos (se a primeira base não responder, tentamos uma segunda). Só é cobrada se o PDF sair.' },
   // CRLV-e Rio, com Comunicação de Venda (09/10/2026): Licenciamento + BIN e
   // Consulta Comunicado do portal montados no modelo do CRLV-e — ver
   // gerarCrlveComunicacaoVenda. Só sai com comunicação de venda, intenção de venda ou gravame.
@@ -15092,6 +15091,10 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       }
       if (serviceId === NUMERO_ATPVE_BRASIL_SERVICE_ID && apiRes.status >= 500)
         return res.status(502).json({ error: 'As bases do Número da ATPVe estão fora do ar agora. Nada foi cobrado — tente de novo em instantes.' });
+      // O 400 "Saldo insuficiente" é o NOSSO saldo na Consultas Fácil — cru, o
+      // cliente lia como saldo dele.
+      if (serviceId === NUMERO_ATPVE_BRASIL_SERVICE_ID && /saldo insuficiente/i.test(errMsg))
+        return res.status(503).json({ error: CONSULTA_FORA_MSG });
       return res.status(apiRes.status).json({ error: errMsg });
     }
 
