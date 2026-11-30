@@ -19358,26 +19358,37 @@ const BOT_ATPVE_PLACA_ID = 'atpve-placa-whats';
 const BOT_ATPVE_PLACA_NOME = 'Reemissão ATPV-e (só Placa)';
 const BOT_ATPVE_PLACA_PRECO = 22.99;
 const BOT_ATPVE_CHASSI_ID = 'consultar-atpve';
-// { chassi } | { erro }. Custa só quando a DirectData dá resultado (entra no saldo dela).
+// { chassi } | { erro }. Custa só quando a DirectData dá resultado (entra no saldo
+// dela). Se a Consulta Veicular Nacional (a da "Veicular Completa") não achar o
+// chassi, a reserva é a Proprietário Atual das Consultas Especiais (dono,
+// 30/11/2026 — conferida com a TTT7A54: retorno.chassi, na raiz, 3 s).
+const BOT_ATPVE_CHASSI_FONTES = ['dd-veicular-nacional', 'dd-proprietario-atual'];
 async function chassiPorPlacaDirectData(userId, placa) {
-  const svc = DIRECTDATA_SVCS['dd-veicular-nacional'];
-  let resp;
-  for (let t = 1; t <= 2; t++) {
-    try { resp = await chamarDirectData(svc.endpoint, { Placa: placa }); }
-    catch (e) {
-      console.error(`[@consultar atpve] Consulta Nacional falhou (placa ${placa}, tentativa ${t}/2):`, e.semChave ? 'sem DIRECTDATA_TOKEN' : e.message);
-      if (t === 2) return { erro: 'Não consegui buscar o chassi dessa placa agora. Tente de novo em alguns minutos.' };
-      continue;
+  let foraDoAr = false;
+  for (const id of BOT_ATPVE_CHASSI_FONTES) {
+    const svc = DIRECTDATA_SVCS[id];
+    let resp = null;
+    for (let t = 1; t <= 2; t++) {
+      try { resp = await chamarDirectData(svc.endpoint, { Placa: placa }); }
+      catch (e) {
+        resp = null;
+        console.error(`[@consultar atpve] ${svc.endpoint} falhou (placa ${placa}, tentativa ${t}/2):`, e.semChave ? 'sem DIRECTDATA_TOKEN' : e.message);
+        continue;
+      }
+      if (resp.json?.metaDados?.resultadoId !== 21 && resp.status < 500) break;
+      if (t < 2) await new Promise(r => setTimeout(r, 3000));
     }
-    if (resp.json?.metaDados?.resultadoId !== 21 && resp.status < 500) break;
-    if (t < 2) await new Promise(r => setTimeout(r, 3000));
+    const meta = resp?.json?.metaDados;
+    if (!meta || meta.resultadoId === 21 || resp.status >= 500) foraDoAr = true;
+    if (!meta) continue;
+    const ret = resp.json.retorno;
+    const chassi = String(ret?.veiculo?.chassi || ret?.chassi || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    await registrarConsumoDirectData({ serviceId: BOT_ATPVE_PLACA_ID, svc, meta, custo: meta.resultadoId === 1 ? svc.custo : 0, userId });
+    if (meta.resultadoId === 1 && /^[A-HJ-NPR-Z0-9]{17}$/.test(chassi)) return { chassi };
   }
-  const meta = resp?.json?.metaDados || {};
-  const chassi = String(resp?.json?.retorno?.veiculo?.chassi || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  await registrarConsumoDirectData({ serviceId: BOT_ATPVE_PLACA_ID, svc, meta, custo: meta.resultadoId === 1 ? svc.custo : 0, userId });
-  if (meta.resultadoId !== 1 || !/^[A-HJ-NPR-Z0-9]{17}$/.test(chassi))
-    return { erro: 'Não encontrei o chassi dessa placa. Confira a placa e tente de novo.' };
-  return { chassi };
+  return { erro: foraDoAr
+    ? 'Não consegui buscar o chassi dessa placa agora. Tente de novo em alguns minutos.'
+    : 'Não encontrei o chassi dessa placa. Confira a placa e tente de novo.' };
 }
 // Grátis no @consultar, sem PIX (dono, 09/11/2026: a Consulta de Débitos sai
 // por R$ 0,00 no WhatsApp; no painel continua com o preço de sempre). Preço 0
