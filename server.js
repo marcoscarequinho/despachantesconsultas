@@ -13418,7 +13418,8 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
           }
           if (s === 'recusada') {
             const q = await pool.query('SELECT result_data FROM queries WHERE id=$1', [pend.query_id]);
-            return res.status(422).json({ error: `O Detran recusou a emissão: ${q.rows[0]?.result_data?.motivo || 'sem motivo informado'}. Nada foi cobrado.` });
+            let motivo; try { motivo = JSON.parse(q.rows[0]?.result_data)?.motivo; } catch {}
+            return res.status(422).json({ error: `O Detran recusou a emissão: ${motivo || 'sem motivo informado'}. Nada foi cobrado.` });
           }
         }
       }
@@ -15919,7 +15920,11 @@ app.post('/api/query', requireAuth, async (req, res) => {
 // respondem na hora — não há hoje uma rota de API para o cliente buscar esse
 // resultado depois.
 const V1_EXCLUDED_GROUPS = [];
+// Emissões de ATPV-e antigas: fora da API desde 01/12/2026 (dono). No lugar
+// delas, dcr-atpve e as rotas de apoio /api/v1/dcr-atpve*.
+const V1_ATPVE_ANTIGAS = new Set(['atpve-vistocar-rj', 'atpve-vistocar-mg', CRDD_ATPVE_SERVICE_ID]);
 function isV1Eligible(serviceId) {
+  if (V1_ATPVE_ANTIGAS.has(serviceId)) return false;
   const svc = SERVICES.find(s => s.id === serviceId);
   if (!svc) return false;
   if (V1_EXCLUDED_GROUPS.includes(svc.group)) return false;
@@ -15996,6 +16001,75 @@ app.post('/api/v1/crlv-rj-reemissao-2', requireApiKey, (req, res) => {
   return processCatalogQuery(req.apiUser.id, 'crlv-rj-reemissao-2', req.body, res);
 });
 
+// ── Emissão de ATPV-e pela API (/api/v1/dcr-atpve*) ──────────────────────────
+// A emissão é o POST genérico /api/v1/dcr-atpve; aqui ficam o que o formulário
+// do painel faz com cookie (CEP, documento para assinatura) e o acompanhamento,
+// já que a emissão fora do RJ só sai depois.
+function requireApiConta(req, res, next) {
+  if (!req.apiUser)
+    return res.status(403).json({ error: 'Esta chave é do tipo Geral e não pode emitir ATPV-e. Use uma chave vinculada à conta.' });
+  next();
+}
+
+function resumoPedidoAtpveApi(q) {
+  const json = t => { try { return JSON.parse(t) || {}; } catch { return {}; } };
+  const rd = json(q.result_data), pr = json(q.params);
+  const status = q.status === 'success' ? 'emitido' : q.status === 'aguardando_pdf' ? 'aguardando' : 'nao_emitido';
+  return {
+    queryId: q.id, status, placa: pr.placa || rd.placa || null, uf: pr.uf || null,
+    protocolo: rd.emissao || null, valor: Number(q.amount), cobrado: !!q.transaction_id,
+    criadoEm: q.created_at, ...(status === 'nao_emitido' ? { motivo: rd.motivo || null } : {}),
+  };
+}
+
+// Só pedidos de emissão da própria conta da chave.
+async function pedidosAtpveApi(userId, id) {
+  const r = await pool.query(
+    `SELECT id, status, amount, transaction_id, params, result_data, created_at FROM queries
+      WHERE user_id=$1 AND service_id=$2 AND ($3::int IS NULL OR id=$3)
+      ORDER BY id DESC LIMIT 100`, [userId, DATACRED_ATPVE_SERVICE_ID, id]);
+  return r.rows;
+}
+
+const idPedidoApi = v => /^\d{1,9}$/.test(v) ? Number(v) : null;
+const erroInternoApi = (res, e) => { console.error('[api/v1/dcr-atpve]', e.message); res.status(500).json({ error: 'Erro interno. Tente novamente.' }); };
+
+app.get('/api/v1/dcr-atpve/cep/:cep', requireApiKey, requireApiConta, buscarCepNovas);
+app.post('/api/v1/dcr-atpve/documento', requireApiKey, requireApiConta, gerarDocumentoAtpveNovas);
+
+app.get('/api/v1/dcr-atpve', requireApiKey, requireApiConta, async (req, res) => {
+  try {
+    res.json({ pedidos: (await pedidosAtpveApi(req.apiUser.id, null)).map(resumoPedidoAtpveApi) });
+  } catch (e) { erroInternoApi(res, e); }
+});
+
+app.get('/api/v1/dcr-atpve/:id', requireApiKey, requireApiConta, async (req, res) => {
+  try {
+    const id = idPedidoApi(req.params.id);
+    const [q] = id ? await pedidosAtpveApi(req.apiUser.id, id) : [];
+    if (!q) return res.status(404).json({ error: 'Pedido não encontrado.' });
+    res.json(resumoPedidoAtpveApi(q));
+  } catch (e) { erroInternoApi(res, e); }
+});
+
+app.get('/api/v1/dcr-atpve/:id/pdf', requireApiKey, requireApiConta, async (req, res) => {
+  try {
+    const id = idPedidoApi(req.params.id);
+    const [q] = id ? await pedidosAtpveApi(req.apiUser.id, id) : [];
+    if (!q) return res.status(404).json({ error: 'Pedido não encontrado.' });
+    const pedido = resumoPedidoAtpveApi(q);
+    if (pedido.status === 'aguardando') return res.status(409).json({ error: 'O ATPV-e ainda não saiu. Consulte o status mais tarde.' });
+    if (pedido.status !== 'emitido') return res.status(409).json({ error: pedido.motivo || 'Esse pedido não foi emitido.' });
+    const pdf = await pool.query(
+      'SELECT pdf_data FROM pdf_cache WHERE query_id=$1 AND user_id=$2 AND expires_at > NOW() ORDER BY id DESC LIMIT 1',
+      [q.id, req.apiUser.id]);
+    if (!pdf.rows[0]) return res.status(404).json({ error: 'PDF expirado (fica disponível por 7 dias).' });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="atpve-${String(pedido.placa || q.id).replace(/[^A-Z0-9]/gi, '')}.pdf"`);
+    res.send(Buffer.from(pdf.rows[0].pdf_data, 'base64'));
+  } catch (e) { erroInternoApi(res, e); }
+});
+
 // ── POST /api/v1/:serviceId — catálogo "Nova Consulta" para clientes com chave
 // de API ─────────────────────────────────────────────────────────────────────
 // Mesmo núcleo (processCatalogQuery) e mesmo preço do painel (basePrice *
@@ -16005,6 +16079,8 @@ app.post('/api/v1/crlv-rj-reemissao-2', requireApiKey, (req, res) => {
 app.post('/api/v1/:serviceId', requireApiKey, (req, res) => {
   if (!req.apiUser)
     return res.status(403).json({ error: 'Esta chave é do tipo Geral e não pode ser usada para o catálogo de Nova Consulta.' });
+  if (V1_ATPVE_ANTIGAS.has(req.params.serviceId))
+    return res.status(404).json({ error: 'Essa emissão de ATPV-e saiu da API. Use POST /api/v1/dcr-atpve.' });
   if (!isV1Eligible(req.params.serviceId))
     return res.status(404).json({ error: 'Serviço não disponível pela API.' });
   return processCatalogQuery(req.apiUser.id, req.params.serviceId, req.body, res);
@@ -21423,7 +21499,7 @@ app.post('/api/arrendamento-veicular/buscar-documento', requireAuth, async (req,
 // Reserva: o ViaCEP. O campo `siafi` dele É o código TOM — conferido em
 // 22/10/2026 contra o city_id do fornecedor (Rio 6001, Niterói 5865, São Paulo
 // 7107). Entra quando a rota do fornecedor falha ou volta sem city_id.
-app.get('/api/novas/cep/:cep', requireAuth, async (req, res) => {
+async function buscarCepNovas(req, res) {
   const cep = String(req.params.cep || '').replace(/\D/g, '');
   if (cep.length !== 8) return res.status(400).json({ error: 'CEP inválido.' });
   let j = null;
@@ -21448,12 +21524,13 @@ app.get('/api/novas/cep/:cep', requireAuth, async (req, res) => {
     console.error(`[novas] cep ${cep}: ViaCEP falhou —`, e.message);
   }
   return res.status(502).json({ error: 'A busca de CEP não respondeu. Tente de novo em instantes.' });
-});
+}
+app.get('/api/novas/cep/:cep', requireAuth, buscarCepNovas);
 
 // POST /api/novas/atpve/documento — o documento que o vendedor assina no
 // gov.br (VE-15 no DF, procuração em GO, Anexo I no PR, requerimento no RS),
 // já preenchido. Não cria emissão e não cobra.
-app.post('/api/novas/atpve/documento', requireAuth, async (req, res) => {
+async function gerarDocumentoAtpveNovas(req, res) {
   const corpo = montarCorpoAtpveDataCred(req.body || {});
   delete corpo.produto; delete corpo.confirmar;
   if (!['DF', 'GO', 'PR', 'RS'].includes(corpo.uf)) return res.status(400).json({ error: 'Só DF, GO, PR e RS pedem documento assinado.' });
@@ -21469,7 +21546,8 @@ app.post('/api/novas/atpve/documento', requireAuth, async (req, res) => {
     console.error('[novas] documento:', e.message);
     return res.status(502).json({ error: 'Não foi possível gerar o documento agora. Tente de novo.' });
   }
-});
+}
+app.post('/api/novas/atpve/documento', requireAuth, gerarDocumentoAtpveNovas);
 
 // ── POST /api/pdf/extrair-crlve ───────────────────────────────────────────────
 // Irmã da /api/pdf/extrair-atpv, para o outro documento: recebe o texto e as

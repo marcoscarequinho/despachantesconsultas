@@ -2547,6 +2547,8 @@ function renderApiDocs() {
     if (s.group === 'Número CRV (Apenas antigos)') return;
     if (s.soWhatsAviso) return; // só pelo WhatsApp, fora da API
     if (s.agendada) return;     // agendada, só no painel
+    // Emissões de ATPV-e antigas: fora da API (a nova é a dcr-atpve).
+    if (['atpve-vistocar-rj', 'atpve-vistocar-mg', 'atpve-rio-v2'].includes(s.id)) return;
     if (!groups[s.group]) groups[s.group] = [];
     groups[s.group].push(s);
   });
@@ -2577,26 +2579,18 @@ function apiExampleParams(inputType) {
     placa_renavam_cpf:   { placa: 'ABC1D23', renavam: '00000000000', cpf: '00000000000' },
     crlv_agendado_placa: { placa: 'ABC1D23' },
     crlv_agendado_cpf:   { placa: 'ABC1D23', renavam: '00000000000', cpf: '00000000000' },
-    // ATPV-e: os cinco anexos vão em base64 PURO (sem o prefixo "data:").
-    // A resposta não traz o documento — vem { pending: true, result.protocolo }
-    // e o PDF sai depois, pelo WhatsApp e no histórico da conta.
-    atpve_vistocar: {
-      placa: 'ABC1D23', renavam: '00000000000',
-      anoFabricacao: '2020', anoModelo: '2021',
-      numeroCrv: '123456789012', numeroViaCrv: '1',
-      dataVenda: '01/09/2026', valorVenda: '10000,00',
-      cidadeVenda: 'RIO DE JANEIRO', ufVenda: 'RJ',
-      nomeVendedor: 'NOME DO VENDEDOR', documentoVendedor: '00000000000',
-      nomeComprador: 'NOME DO COMPRADOR', documentoComprador: '00000000000',
-      cepComprador: '20000000', logradouroComprador: 'RUA EXEMPLO',
-      numeroComprador: '100', bairroComprador: 'CENTRO',
-      cidadeComprador: 'RIO DE JANEIRO', ufComprador: 'RJ',
-      crlvePdfBase64: 'JVBERi0...',
-      comprovanteEnderecoVendedor: 'JVBERi0...',
-      comprovanteEnderecoComprador: 'JVBERi0...',
-      // CPF → cnhPdfBase64...; CNPJ → cnhRepresentanteLegalPdfBase64... (CNH do representante legal).
-      cnhPdfBase64Vendedor: 'JVBERi0...',
-      cnhPdfBase64Comprador: 'JVBERi0...',
+    // Emissão de ATPV-e (rotas de apoio em apiAtpveExtras). Anexos em base64,
+    // só nas UFs que pedem (DF, GO, MS, PR, RS, SP); o corpo vai até 4 MB.
+    dcr_atpve: {
+      confirmar: true, uf: 'RJ', placa: 'ABC1D23', renavam: '00000000000',
+      ano_fabricacao: '2020', ano_modelo: '2021',
+      vendedor_documento: '00000000000', vendedor_nome: 'NOME DO VENDEDOR',
+      comprador_documento: '11111111111', comprador_nome: 'NOME DO COMPRADOR',
+      comprador_cep: '20000000', comprador_rua: 'RUA EXEMPLO', comprador_numero: '100',
+      comprador_bairro: 'CENTRO', comprador_cidade: 'RIO DE JANEIRO', comprador_uf: 'RJ',
+      comprador_city_id: '6001',
+      venda_data: '01/12/2026', venda_valor: '10000,00',
+      anexos: [],
     },
     crv_full: {
       placa: 'ABC1D23', renavam: '00000000000',
@@ -2650,6 +2644,43 @@ function apiExampleParams(inputType) {
 }
 
 
+// Rotas de apoio da emissão de ATPV-e, mostradas junto do exemplo.
+function apiAtpveExtras(s) {
+  const base = `${window.location.origin}/api/v1/dcr-atpve`;
+  const rotas = [
+    ['GET',  '/cep/:cep',  'Endereço e o comprador_city_id (obrigatório na emissão). Grátis.'],
+    ['POST', '/documento', 'PDF para o vendedor assinar no gov.br (só DF, GO, PR e RS), com os mesmos campos da emissão. Grátis.'],
+    ['GET',  '',           'Lista os seus pedidos de ATPV-e.'],
+    ['GET',  '/:queryId',  'Status do pedido: aguardando, emitido ou nao_emitido (com o motivo).'],
+    ['GET',  '/:queryId/pdf', 'Baixa o ATPV-e emitido (disponível por 7 dias).'],
+  ];
+  const campos = [
+    ['MG, MS, PR, SP', 'odometro'],
+    ['DF, GO, MG, RS, SP', 'chassi'],
+    ['DF, GO, RS', 'marca, modelo'],
+    ['PR', 'crv_numero'],
+    ['DF, PR, SP', 'vendedor_email e comprador_email'],
+    ['RS', 'comprador_email'],
+    ['DF, GO', 'vendedor_celular, vendedor_rg, vendedor_orgao_expedidor, vendedor_cep, vendedor_rua, vendedor_numero, vendedor_bairro, vendedor_municipio, vendedor_uf_endereco'],
+    ['GO', 'vendedor_estado_civil, comprador_rg'],
+    ['DF, GO, MS, PR, RS, SP', 'anexos: [{ "nome": "crlv.pdf", "base64": "..." }] (PDF, JPG, PNG ou WEBP)'],
+  ];
+  const preco = Object.entries(s.precosUf || {}).map(([uf, v]) => `${uf} ${fmt(v)}`).join(' · ');
+  return `
+    <div class="text-xs text-gray-700 space-y-1">
+      <div><strong>Preço por UF:</strong> ${escapeHtml(preco)}. Cobrado só quando o ATPV-e sai.</div>
+      <div>No RJ o PDF costuma vir na própria resposta. Quando vier <code>pending: true</code>, guarde o <code>queryId</code> e acompanhe pelas rotas abaixo.</div>
+    </div>
+    <div>
+      <div class="text-xs text-gray-400 mb-1">Rotas de apoio (mesma chave)</div>
+      ${rotas.map(([m, r, d]) => `<div class="text-xs mb-1"><code class="bg-gray-900 text-green-400 rounded px-2 py-0.5">${m} ${escapeHtml(base + r)}</code> — ${escapeHtml(d)}</div>`).join('')}
+    </div>
+    <div>
+      <div class="text-xs text-gray-400 mb-1">Campos a mais conforme a UF</div>
+      ${campos.map(([ufs, c]) => `<div class="text-xs text-gray-700"><strong>${ufs}:</strong> ${escapeHtml(c)}</div>`).join('')}
+    </div>`;
+}
+
 function showApiDocFor(serviceId) {
   const s = allServices.find(x => x.id === serviceId);
   const wrap = document.getElementById('apidoc-detail');
@@ -2699,6 +2730,7 @@ if ((res.headers.get('content-type') || '').includes('application/pdf')) {
       </div>
       <pre id="apidoc-code" class="text-xs bg-gray-900 text-gray-100 rounded-lg p-3 overflow-x-auto whitespace-pre">${escapeHtml(code)}</pre>
     </div>`;
+  if (s.id === 'dcr-atpve') wrap.insertAdjacentHTML('beforeend', apiAtpveExtras(s));
 }
 
 function copyApiDocCode(btnEl) {
