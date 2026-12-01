@@ -10955,20 +10955,29 @@ async function entregarAtpveCrdd(pend) {
     if (await expirarPorFalha(`PDF ${item.id}: HTTP ${p.status}`)) return 'expirada';
     console.error(`[${CRDD_ATPVE_SERVICE_ID}] PDF ${item.id}: HTTP ${p.status}`); return 'erro';
   }
+  const { fechou } = await concluirAtpveCrdd(pend, p.buf, { crdd: String(item.id) });
+  return fechou ? 'entregue' : 'ja-entregue';
+}
+
+// Com o PDF na mão: fecha o pedido, cobra, guarda no Histórico e manda no
+// WhatsApp. Serve à entrega automática e à manual do admin.
+async function concluirAtpveCrdd(pend, buf, extra) {
   const fechou = await finalizePendingQuery(pend.query_id, pend.user_id, `Consulta: ATPVe Rio v2 — ${pend.placa}`);
   await pool.query('DELETE FROM crdd_pendentes WHERE query_id=$1', [pend.query_id]);
-  if (!fechou) return 'ja-entregue';
+  if (!fechou) return { fechou: false };
   // Custo do CRDD congelado no pedido, para o controle do admin.
   await pool.query(`UPDATE queries SET result_data=$2 WHERE id=$1`,
-    [pend.query_id, JSON.stringify({ crdd: String(item.id), placa: pend.placa, custo: CRDD_ATPVE_CUSTO })]).catch(() => {});
+    [pend.query_id, JSON.stringify({ ...extra, placa: pend.placa, custo: CRDD_ATPVE_CUSTO })]).catch(() => {});
   const token = crypto.randomBytes(32).toString('hex');
-  await pool.query(
+  const salvo = await pool.query(
     `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
-    [pend.query_id, pend.user_id, token, p.buf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
-  ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
+    [pend.query_id, pend.user_id, token, buf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+  ).then(() => true, e => { console.error('Erro ao salvar pdf_cache:', e.message); return false; });
+  let whatsapp = false;
   if (pend.phone)
-    await sendWhatsAppPdf(pend.phone, p.buf, `${MC_ARQUIVO_PREFIXO}-atpve-${pend.placa}.pdf`, `✅ *ATPV-e emitido!*\n🔤 Placa: ${pend.placa}\n\nDocumento gerado pela MC Despachadoria.`).catch(() => {});
-  return 'entregue';
+    whatsapp = await sendWhatsAppPdf(pend.phone, buf, `${MC_ARQUIVO_PREFIXO}-atpve-${pend.placa}.pdf`, `✅ *ATPV-e emitido!*\n🔤 Placa: ${pend.placa}\n\nDocumento gerado pela MC Despachadoria.`).catch(() => false);
+  if (whatsapp) await pool.query('UPDATE queries SET whatsapp_sent_at = NOW() WHERE id=$1', [pend.query_id]).catch(() => {});
+  return { fechou: true, salvo, whatsapp: !!whatsapp };
 }
 
 // Pega carona no cron de 15 em 15 minutos, como a DataCred.
@@ -23357,6 +23366,54 @@ app.get('/api/admin/crdd', requireAuth, requireSuperAdmin, async (req, res) => {
   } catch (e) {
     console.error('[admin/crdd] erro:', e.message);
     res.status(500).json({ error: 'Erro ao carregar o saldo do CRDD.' });
+  }
+});
+
+// Entrega manual do ATPV-e conseguido por fora. Só pedido aguardando e já pago:
+// o cancelado teve o PIX devolvido, e sem a transação (o pedido ainda está nos
+// ~90 s da emissão) finalizePendingQuery tiraria do saldo, que este serviço não usa.
+app.post('/api/admin/crdd/pedidos/:id/entregar-manual', requireAuth, requireSuperAdmin, async (req, res) => {
+  try {
+    await ensureDbReady();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ error: 'Pedido inválido.' });
+    const { rows: [q] } = await pool.query(
+      `SELECT q.id, q.user_id, q.status, q.params, q.result_data, q.transaction_id, u.phone, c.phone AS phone_pedido, c.crdd_id
+         FROM queries q JOIN users u ON u.id = q.user_id LEFT JOIN crdd_pendentes c ON c.query_id = q.id
+        WHERE q.id=$1 AND q.service_id=$2`, [id, CRDD_ATPVE_SERVICE_ID]);
+    if (!q) return res.status(404).json({ error: 'Pedido não encontrado.' });
+    if (q.status !== 'aguardando_pdf')
+      return res.status(409).json({ error: q.status === 'success' ? 'Este pedido já foi entregue.' : 'Este pedido foi encerrado e o PIX devolvido: o cliente precisa pedir de novo.' });
+    if (!q.transaction_id)
+      return res.status(409).json({ error: 'O pedido ainda está sendo enviado. Espere uns 2 minutos e tente de novo.' });
+
+    const b64 = String(req.body?.pdfBase64 || '').replace(/^data:[^,]+,/, '').replace(/\s/g, '');
+    const buf = Buffer.from(b64, 'base64');
+    if (!b64 || buf.slice(0, 4).toString() !== '%PDF') return res.status(400).json({ error: 'Envie o PDF do ATPV-e.' });
+    if (buf.length > ATPVE_MANUAL_MAX_BYTES) return res.status(413).json({ error: 'PDF grande demais (máximo 3 MB).' });
+
+    let params = {}; try { params = JSON.parse(q.params || '{}'); } catch {}
+    let rd = {}; try { rd = JSON.parse(q.result_data || '{}'); } catch {}
+    const placa = String(params.placa || rd.placa || '').toUpperCase();
+    // PDF de outra venda não sai sem o admin confirmar (placa e os dois CPF/CNPJ).
+    if (req.body?.semConferir !== true) {
+      const docs = await conferirPdfAtpve(buf, { documentoVendedor: params.vendedor, documentoComprador: params.comprador });
+      let texto = '';
+      try { texto = String((await pdfParseTolerante(buf)).text || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); } catch {}
+      const faltando = [...(placa && !texto.includes(placa) ? ['placa'] : []), ...(docs.faltando || []).map(x => `CPF/CNPJ do ${x}`)];
+      if (faltando.length)
+        return res.status(422).json({ code: 'PDF_NAO_CONFERE', error: `Não encontrei no PDF: ${faltando.join(', ')} do pedido #${q.id} (${placa}).` });
+    }
+
+    const r = await concluirAtpveCrdd(
+      { query_id: q.id, user_id: q.user_id, placa, phone: q.phone_pedido || q.phone || null },
+      buf, { crdd: q.crdd_id || rd.crdd || null, entregaManual: new Date().toISOString() });
+    if (!r.fechou) return res.status(409).json({ error: 'O pedido foi fechado por outra execução agora há pouco. Recarregue a lista.' });
+    await fecharConsultaPixAguardando(q.id).catch(e => console.error('[admin/crdd] pix:', e.message));
+    res.json({ success: true, salvo: r.salvo, whatsapp: r.whatsapp });
+  } catch (e) {
+    console.error('[admin/crdd/entregar-manual] erro:', e.message);
+    res.status(500).json({ error: 'Erro ao entregar. Atualize a lista antes de tentar de novo.' });
   }
 });
 

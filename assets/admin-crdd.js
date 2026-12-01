@@ -14,6 +14,9 @@
     cancelado:      ['Recusado',   'bg-red-100 text-red-700'],
   };
 
+  const MAX = 3 * 1024 * 1024;
+  const enviando = new Set();   // evita o segundo clique enquanto envia
+
   function montarSecao() {
     const sec = document.getElementById('section-crdd');
     if (!sec || sec.dataset.pronta) return;
@@ -82,12 +85,18 @@
                 <th class="px-4 py-2 text-left">Situação</th>
                 <th class="px-4 py-2 text-right">Cobrado</th>
                 <th class="px-4 py-2 text-right">Custo</th>
+                <th class="px-4 py-2 text-right">Ações</th>
               </tr>
             </thead>
             <tbody id="crdd-tbody" class="divide-y divide-gray-50"></tbody>
           </table>
         </div>
-      </div>`;
+      </div>
+      <input id="crdd-arquivo" type="file" accept="application/pdf,.pdf" class="hidden">`;
+    document.getElementById('crdd-tbody').onclick = ev => {
+      const b = ev.target.closest('button[data-entregar]');
+      if (b) escolherPdf(Number(b.dataset.entregar), b.dataset.placa);
+    };
     document.getElementById('crdd-salvar').onclick = salvar;
     document.getElementById('crdd-atualizar').onclick = () => window.loadCrdd();
   }
@@ -139,10 +148,49 @@
           <td class="px-4 py-2"><span class="text-xs px-2 py-0.5 rounded-full ${selo}" title="${esc(p.motivo || '')}">${esc(txt)}</span></td>
           <td class="px-4 py-2 text-right">${entregue ? fmt(p.amount) : '—'}</td>
           <td class="px-4 py-2 text-right font-medium">${entregue ? fmt(d.custoUnitario) : '—'}</td>
+          <td class="px-4 py-2 text-right whitespace-nowrap">${p.status !== 'aguardando_pdf' ? '—'
+            : enviando.has(p.id) ? '<span class="text-xs text-amber-700">⏳ Enviando…</span>'
+            : `<button data-entregar="${p.id}" data-placa="${esc(p.placa || '')}" class="btn-primary text-xs">📤 Entregar PDF</button>`}</td>
         </tr>`;
-      }).join('') : '<tr><td colspan="7" class="px-4 py-6 text-center text-gray-400">Nenhum pedido ainda.</td></tr>';
+      }).join('') : '<tr><td colspan="8" class="px-4 py-6 text-center text-gray-400">Nenhum pedido ainda.</td></tr>';
     } catch { toast('Erro de conexão ao carregar o saldo do CRDD.', 'error'); }
   };
+
+  function escolherPdf(id, placa) {
+    const input = document.getElementById('crdd-arquivo');
+    input.value = '';
+    input.onchange = () => {
+      const f = input.files[0];
+      if (!f) return;
+      if (f.size > MAX) return toast('PDF grande demais (máximo 3 MB).', 'error');
+      if (!confirm(`Entregar o arquivo "${f.name}" como o ATPV-e da placa ${placa} (pedido #${id})?\nO cliente recebe no Histórico e no WhatsApp.`)) return;
+      const leitor = new FileReader();
+      leitor.onload = () => entregar(id, leitor.result, false);
+      leitor.readAsDataURL(f);
+    };
+    input.click();
+  }
+
+  async function entregar(id, pdfBase64, semConferir) {
+    enviando.add(id);
+    let repetir = false;
+    try {
+      const r = await fetch(`/api/admin/crdd/pedidos/${id}/entregar-manual`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pdfBase64, semConferir }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok && !d.salvo) alert(`Pedido #${id} marcado como entregue, mas o PDF NÃO foi salvo no Histórico. ${d.whatsapp ? 'Foi enviado no WhatsApp.' : 'Também não saiu no WhatsApp: mande o arquivo ao cliente.'}`);
+      else if (r.ok) toast(`Pedido #${id} entregue${d.whatsapp ? ' e enviado no WhatsApp' : ' (sem WhatsApp — está no Histórico)'}.`, 'success');
+      else if (d.code === 'PDF_NAO_CONFERE') repetir = confirm(`${d.error}\n\nConfira o arquivo. Entregar assim mesmo?`);
+      else alert(`Pedido #${id}: ${d.error || 'Erro ao entregar.'}`);
+    } catch {
+      alert(`Pedido #${id}: erro de conexão. Atualize a lista antes de tentar de novo.`);
+    }
+    enviando.delete(id);
+    if (repetir) return entregar(id, pdfBase64, true);
+    window.loadCrdd();
+  }
 
   async function salvar() {
     const v = document.getElementById('crdd-input-alerta').value.trim();
