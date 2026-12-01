@@ -2550,7 +2550,7 @@ function renderApiDocs() {
     // Emissões de ATPV-e antigas: fora da API (a nova é a dcr-atpve).
     if (['atpve-vistocar-rj', 'atpve-vistocar-mg', 'atpve-rio-v2'].includes(s.id)) return;
     if (!groups[s.group]) groups[s.group] = [];
-    groups[s.group].push(s);
+    groups[s.group].push(...apiItens(s));
   });
   sel.innerHTML = Object.entries(groups).map(([group, svcs]) => `
     <optgroup label="${escapeHtml(group)}">
@@ -2644,6 +2644,14 @@ function apiExampleParams(inputType) {
 }
 
 
+// A emissão de ATPV-e tem preço e endpoint por UF: vira uma linha para cada
+// (id "dcr-atpve-rj"…), senão a lista mostra só o menor preço.
+function apiItens(s) {
+  if (s.id !== 'dcr-atpve' || !s.precosUf) return [s];
+  return Object.entries(s.precosUf).map(([uf, price]) =>
+    ({ ...s, id: `dcr-atpve-${uf.toLowerCase()}`, name: `Emissão de ATPV-e ${uf} (Intenção de Venda)`, price, ufAtpve: uf }));
+}
+
 // Rotas de apoio da emissão de ATPV-e, mostradas junto do exemplo.
 function apiAtpveExtras(s) {
   const base = `${window.location.origin}/api/v1/dcr-atpve`;
@@ -2654,7 +2662,7 @@ function apiAtpveExtras(s) {
     ['GET',  '/:queryId',  'Status do pedido: aguardando, emitido ou nao_emitido (com o motivo).'],
     ['GET',  '/:queryId/pdf', 'Baixa o ATPV-e emitido (disponível por 7 dias).'],
   ];
-  const campos = [
+  let campos = [
     ['MG, MS, PR, SP', 'odometro'],
     ['DF, GO, MG, RS, SP', 'chassi'],
     ['DF, GO, RS', 'marca, modelo'],
@@ -2665,10 +2673,10 @@ function apiAtpveExtras(s) {
     ['GO', 'vendedor_estado_civil, comprador_rg'],
     ['DF, GO, MS, PR, RS, SP', 'anexos: [{ "nome": "crlv.pdf", "base64": "..." }] (PDF, JPG, PNG ou WEBP)'],
   ];
-  const preco = Object.entries(s.precosUf || {}).map(([uf, v]) => `${uf} ${fmt(v)}`).join(' · ');
+  campos = campos.filter(([ufs]) => ufs.split(', ').includes(s.ufAtpve));
   return `
     <div class="text-xs text-gray-700 space-y-1">
-      <div><strong>Preço por UF:</strong> ${escapeHtml(preco)}. Cobrado só quando o ATPV-e sai.</div>
+      <div>Cobrado só quando o ATPV-e sai.</div>
       <div>No RJ o PDF costuma vir na própria resposta. Quando vier <code>pending: true</code>, guarde o <code>queryId</code> e acompanhe pelas rotas abaixo.</div>
     </div>
     <div>
@@ -2676,18 +2684,20 @@ function apiAtpveExtras(s) {
       ${rotas.map(([m, r, d]) => `<div class="text-xs mb-1"><code class="bg-gray-900 text-green-400 rounded px-2 py-0.5">${m} ${escapeHtml(base + r)}</code> — ${escapeHtml(d)}</div>`).join('')}
     </div>
     <div>
-      <div class="text-xs text-gray-400 mb-1">Campos a mais conforme a UF</div>
-      ${campos.map(([ufs, c]) => `<div class="text-xs text-gray-700"><strong>${ufs}:</strong> ${escapeHtml(c)}</div>`).join('')}
+      <div class="text-xs text-gray-400 mb-1">Campos a mais em ${s.ufAtpve}</div>
+      ${campos.length ? campos.map(([, c]) => `<div class="text-xs text-gray-700">• ${escapeHtml(c)}</div>`).join('') : '<div class="text-xs text-gray-700">Nenhum além do exemplo.</div>'}
     </div>`;
 }
 
 function showApiDocFor(serviceId) {
-  const s = allServices.find(x => x.id === serviceId);
+  const s = allServices.flatMap(apiItens).find(x => x.id === serviceId);
   const wrap = document.getElementById('apidoc-detail');
   if (!s) { wrap.innerHTML = ''; return; }
 
   const url = `${window.location.origin}/api/v1/${s.id}`;
-  const bodyExample = JSON.stringify(apiExampleParams(s.inputType), null, 2);
+  const exemplo = apiExampleParams(s.inputType);
+  if (s.ufAtpve) delete exemplo.uf; // a UF vai no endereço
+  const bodyExample = JSON.stringify(exemplo, null, 2);
   const code = `const API_KEY = 'mcd_SUA_CHAVE_AQUI';
 
 const res = await fetch('${url}', {
@@ -2730,7 +2740,7 @@ if ((res.headers.get('content-type') || '').includes('application/pdf')) {
       </div>
       <pre id="apidoc-code" class="text-xs bg-gray-900 text-gray-100 rounded-lg p-3 overflow-x-auto whitespace-pre">${escapeHtml(code)}</pre>
     </div>`;
-  if (s.id === 'dcr-atpve') wrap.insertAdjacentHTML('beforeend', apiAtpveExtras(s));
+  if (s.ufAtpve) wrap.insertAdjacentHTML('beforeend', apiAtpveExtras(s));
 }
 
 function copyApiDocCode(btnEl) {

@@ -25,7 +25,14 @@ Contas com preço combinado pagam o preço combinado.
 
 | Método | Rota | Descrição | Cobra? |
 |---|---|---|---|
-| `POST` | `/api/v1/dcr-atpve` | Emitir o ATPV-e | Sim, quando o ATPV-e sai |
+| `POST` | `/api/v1/dcr-atpve-rj` | Emitir ATPV-e do Rio de Janeiro | R$ 47,84 |
+| `POST` | `/api/v1/dcr-atpve-df` | Emitir ATPV-e do Distrito Federal | R$ 192,00 |
+| `POST` | `/api/v1/dcr-atpve-go` | Emitir ATPV-e de Goiás | R$ 79,84 |
+| `POST` | `/api/v1/dcr-atpve-mg` | Emitir ATPV-e de Minas Gerais | R$ 47,84 |
+| `POST` | `/api/v1/dcr-atpve-ms` | Emitir ATPV-e do Mato Grosso do Sul | R$ 47,84 |
+| `POST` | `/api/v1/dcr-atpve-pr` | Emitir ATPV-e do Paraná | R$ 79,84 |
+| `POST` | `/api/v1/dcr-atpve-rs` | Emitir ATPV-e do Rio Grande do Sul | R$ 79,84 |
+| `POST` | `/api/v1/dcr-atpve-sp` | Emitir ATPV-e de São Paulo | R$ 38,90 |
 | `GET` | `/api/v1/dcr-atpve/cep/:cep` | Endereço e `city_id` do município | Não |
 | `POST` | `/api/v1/dcr-atpve/documento` | PDF para o vendedor assinar no gov.br (DF, GO, PR, RS) | Não |
 | `GET` | `/api/v1/dcr-atpve` | Listar os pedidos (últimos 100) | Não |
@@ -39,7 +46,6 @@ Obrigatórios em todas as UFs:
 | Campo | Descrição |
 |---|---|
 | `confirmar` | `true` — confirma o ato irreversível |
-| `uf` | UF de origem do veículo |
 | `placa`, `renavam` | Veículo |
 | `ano_fabricacao`, `ano_modelo` | Anos do veículo |
 | `vendedor_documento`, `vendedor_nome` | Proprietário atual (CPF ou CNPJ) |
@@ -73,10 +79,10 @@ const H = { 'X-API-Key': 'mcd_SUA_CHAVE', 'Content-Type': 'application/json' };
 
 const cep = await (await fetch(`${BASE}/dcr-atpve/cep/20040020`, { headers: H })).json();
 
-const res = await fetch(`${BASE}/dcr-atpve`, {
+const res = await fetch(`${BASE}/dcr-atpve-rj`, {
   method: 'POST', headers: H,
   body: JSON.stringify({
-    confirmar: true, uf: 'RJ', placa: 'ABC1D23', renavam: '00000000000',
+    confirmar: true, placa: 'ABC1D23', renavam: '00000000000',
     ano_fabricacao: '2020', ano_modelo: '2021',
     vendedor_documento: '00000000000', vendedor_nome: 'NOME DO VENDEDOR',
     comprador_documento: '11111111111', comprador_nome: 'NOME DO COMPRADOR',

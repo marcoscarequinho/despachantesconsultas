@@ -16070,6 +16070,13 @@ app.get('/api/v1/dcr-atpve/:id/pdf', requireApiKey, requireApiConta, async (req,
   } catch (e) { erroInternoApi(res, e); }
 });
 
+// Um endpoint por UF (POST /api/v1/dcr-atpve-rj, -sp…): a mesma emissão, com a
+// UF fixada pela rota.
+for (const uf of DATACRED_ATPVE_UFS) {
+  app.post(`/api/v1/${DATACRED_ATPVE_SERVICE_ID}-${uf.toLowerCase()}`, requireApiKey, requireApiConta, (req, res) =>
+    processCatalogQuery(req.apiUser.id, DATACRED_ATPVE_SERVICE_ID, { ...req.body, uf }, res));
+}
+
 // ── POST /api/v1/:serviceId — catálogo "Nova Consulta" para clientes com chave
 // de API ─────────────────────────────────────────────────────────────────────
 // Mesmo núcleo (processCatalogQuery) e mesmo preço do painel (basePrice *
