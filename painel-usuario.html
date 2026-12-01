@@ -2542,17 +2542,20 @@ function inputTypeLabel(t) {
 // um flag para isso em /api/services.
 function renderApiDocs() {
   const sel = document.getElementById('apidoc-service-select');
-  const groups = {};
+  // ATPVe tem lista própria, no topo, sem se misturar com as demais consultas.
+  const GRUPO_ATPVE = 'Intenção de Venda (ATPVe)';
+  const groups = { [GRUPO_ATPVE]: [] };
   allServices.forEach(s => {
     if (s.group === 'Número CRV (Apenas antigos)') return;
     if (s.soWhatsAviso) return; // só pelo WhatsApp, fora da API
     if (s.agendada) return;     // agendada, só no painel
     // Emissões de ATPV-e antigas: fora da API (a nova é a dcr-atpve).
     if (['atpve-vistocar-rj', 'atpve-vistocar-mg', 'atpve-rio-v2'].includes(s.id)) return;
-    if (!groups[s.group]) groups[s.group] = [];
-    groups[s.group].push(...apiItens(s));
+    const grupo = ['dcr-atpve', 'dcr-cancelamento-atpve'].includes(s.id) ? GRUPO_ATPVE : s.group;
+    if (!groups[grupo]) groups[grupo] = [];
+    groups[grupo].push(...apiItens(s));
   });
-  sel.innerHTML = Object.entries(groups).map(([group, svcs]) => `
+  sel.innerHTML = Object.entries(groups).filter(([, svcs]) => svcs.length).map(([group, svcs]) => `
     <optgroup label="${escapeHtml(group)}">
       ${svcs.map(s => `<option value="${s.id}">${escapeHtml(s.name)} — ${fmt(s.price)}</option>`).join('')}
     </optgroup>`).join('');
