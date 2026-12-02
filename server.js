@@ -1655,7 +1655,8 @@ const SERVICES = [
   // ATPVe Rio v2 (portal CRDD-RJ) — card ao lado da Emissão de ATPV-e, na mesma página.
   { id:CRDD_ATPVE_SERVICE_ID, name:'ATPVe Rio v2', group:DATACRED_GRUPO, subgrupo:'Emissão de ATPV-e', basePrice:CRDD_ATPVE_PRECO, noMarkup:true, inputType:'atpve_crdd', icon:'📝', uf:'rj',
     // Suspenso temporariamente (02/12/2026, dono): portal CRDD/RJ fora do ar. Para religar, apague a linha do CRDD_SUSPENSO.
-    ...(CRDD_SUSPENSO ? { unavailable:true } : {}),
+    // removido = some do /api/services (card escondido); unavailable = recusa pedido novo.
+    ...(CRDD_SUSPENSO ? { removido:true, unavailable:true } : {}),
     slowNote: CRDD_SUSPENSO
       ? 'Temporariamente indisponível: o portal do CRDD/RJ está fora do ar. Use a Emissão de ATPV-e.'
       : 'Intenção de venda / ATPV-e do Rio de Janeiro. É um ato no Detran e não pode ser desfeito. O ATPV-e chega no seu WhatsApp e no Histórico quando sair. Se não sair em 5 horas, o PIX é devolvido.' },
