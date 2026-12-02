@@ -332,6 +332,7 @@ const DATACRED_ATPVE_SERVICE_ID = 'dcr-atpve';
 // portal do CRDD-RJ, acessada por login e senha (CRDD_EMAIL / CRDD_SENHA) — o
 // portal não tem API. Ver "ATPVe Rio v2" mais abaixo.
 const CRDD_ATPVE_SERVICE_ID = 'atpve-rio-v2';
+const CRDD_SUSPENSO = true; // portal CRDD/RJ fora do ar (02/12/2026): pedido novo recusado; pendências antigas seguem no cron
 const CRDD_ATPVE_PRECO = 46.00;
 const CRDD_BASE_URL = 'https://portal.crddrj.com.br';
 // Sem o PDF do ATPV-e em 5 horas o pedido é encerrado e o PIX devolvido (dono,
@@ -1653,7 +1654,11 @@ const SERVICES = [
   })),
   // ATPVe Rio v2 (portal CRDD-RJ) — card ao lado da Emissão de ATPV-e, na mesma página.
   { id:CRDD_ATPVE_SERVICE_ID, name:'ATPVe Rio v2', group:DATACRED_GRUPO, subgrupo:'Emissão de ATPV-e', basePrice:CRDD_ATPVE_PRECO, noMarkup:true, inputType:'atpve_crdd', icon:'📝', uf:'rj',
-    slowNote:'Intenção de venda / ATPV-e do Rio de Janeiro. É um ato no Detran e não pode ser desfeito. O ATPV-e chega no seu WhatsApp e no Histórico quando sair. Se não sair em 5 horas, o PIX é devolvido.' },
+    // Suspenso temporariamente (02/12/2026, dono): portal CRDD/RJ fora do ar. Para religar, apague a linha do CRDD_SUSPENSO.
+    ...(CRDD_SUSPENSO ? { unavailable:true } : {}),
+    slowNote: CRDD_SUSPENSO
+      ? 'Temporariamente indisponível: o portal do CRDD/RJ está fora do ar. Use a Emissão de ATPV-e.'
+      : 'Intenção de venda / ATPV-e do Rio de Janeiro. É um ato no Detran e não pode ser desfeito. O ATPV-e chega no seu WhatsApp e no Histórico quando sair. Se não sair em 5 horas, o PIX é devolvido.' },
   { id:'recurso-multa-ia', name:'Recurso de Multa com IA', group:'Recurso de Multas', basePrice:80, noMarkup:true, inputType:'recurso_multa', icon:'⚖️',
     slowNote:'Envie a foto ou o PDF da notificação, confira os dados e responda as perguntas. A IA redige a defesa prévia ou o recurso à JARI em PDF, pronto para assinar e protocolar (leva cerca de 1 minuto). Só é cobrado se o PDF for gerado.' },
   // ── CRLV-e Rio de Janeiro (destaque no topo da Nova Consulta) ──
