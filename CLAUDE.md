@@ -53,7 +53,8 @@ Quase todo o CRLV-e do catálogo saiu para o `portaldespachantes.online` (docs "
 | Serviço | Rota | Preço |
 |---|---|---|
 | `consultar-crlv-rj` | `/consultar-crlv-rj` | R$ 20,00 |
-| ~~`crlv-rj-reemissao-2`~~ | saiu do portal em 03/12/2026: agora é da Placa Fácil (`consultarCrlvRjPlacaFacil`, `{"servico":"Crlv RJ remissao","placa"}` em `facilplacaa.com.br`; formato de sucesso ainda não visto — TTH0C87, LUA9I62 e EQF3I59 voltaram 502 "consulta_falhou", sem cobrança) | R$ 55,00 |
+| `crlv-rj-reemissao-2` | `/consultar-crlv-rj2` | R$ 55,00 |
+| `crlv-rj-reemissao-v3` (03/12/2026, **não** é do portal) | Placa Fácil: `consultarCrlvRjPlacaFacil`, `{"servico":"Crlv RJ remissao","placa"}` em `facilplacaa.com.br`; formato de sucesso ainda não visto — TTH0C87, LUA9I62 e EQF3I59 voltaram 502 "consulta_falhou", sem cobrança | R$ 50,00 |
 | `crlv-pe-instantaneo` | `/consultar-crlv-pe` | R$ 35,00 |
 | `crlv-ce-instantaneo` | `/consultar-crlv-ce` | R$ 32,50 |
 | `consultar-crlv-ba` | `/consultar-crlv-ba` | R$ 30,00 |
