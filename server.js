@@ -1460,6 +1460,9 @@ const SERVICES = [
     // Fora de 27/11 a 30/11/2026 (Consultas Fácil sem saldo e despbrasil sem
     // responder); religado pelo dono.
     slowNote:'A consulta pode levar até 3 minutos (se a primeira base não responder, tentamos uma segunda). Só é cobrada se o PDF sair.' },
+  // Numero ATPVe v2 — Placa Fácil (host facilplacaa.com.br), 03/12/2026. Ver consultarNumeroAtpveV2.
+  { id:'numero-atpve-v2', name:'Numero ATPVe v2', group:'Débitos e Documentação', basePrice:12.00, noMarkup:true, inputType:'placa', icon:'🔢',
+    slowNote:'A consulta pode levar até 2 minutos. Só é cobrada se o resultado sair.' },
   // CRLV-e Rio, com Comunicação de Venda (09/10/2026): Licenciamento + BIN e
   // Consulta Comunicado do portal montados no modelo do CRLV-e — ver
   // gerarCrlveComunicacaoVenda. Só sai com comunicação de venda, intenção de venda ou gravame.
@@ -11791,6 +11794,89 @@ async function consultarCodigoSegurancaPlacaFacil(placa, nomeServico) {
   return { codigo, pdfBuf };
 }
 
+// ── Numero ATPVe v2 (host novo da Placa Fácil, servico "Número ATPVe") ───────
+// Entrou em 03/12/2026 (dono), R$ 12,00 fixo, ao lado do Numero ATPVe Brasil.
+// Mesmo POST { servico, placa } + chaveAcesso do Código de Segurança. FORMATO DE
+// SUCESSO AINDA NÃO VISTO: as três placas testadas em 03/12/2026 (PVI5B13,
+// KPP9F47, TTT7A54) voltaram 502 "consulta_falhou" após 78–93 s ("O valor não
+// foi cobrado"). Por isso a leitura é defensiva: PDF pronto (pdf_base64 /
+// arquivo_url) é entregue como veio; senão, JSON com algum campo de número da
+// ATPVe vira relatório no padrão do site; sem nenhum dos dois não cobra.
+const NUMERO_ATPVE_V2_SERVICE_ID = 'numero-atpve-v2';
+const NUMERO_ATPVE_V2_SERVICO = 'Número ATPVe'; // nome do serviço no fornecedor
+async function consultarNumeroAtpveV2(placa, nomeServico) {
+  const nome = nomeServico || 'Numero ATPVe v2';
+  let status = 0, texto = '', json = null;
+  try {
+    const r = await fetch(PLACAFACIL_CODSEG_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', chaveAcesso: PLACAFACIL_KEY },
+      body: JSON.stringify({ servico: NUMERO_ATPVE_V2_SERVICO, placa }),
+      signal: AbortSignal.timeout(130000),
+    });
+    status = r.status;
+    texto = await r.text();
+    try { json = JSON.parse(texto); } catch { /* tratada abaixo */ }
+  } catch (e) {
+    console.error('[numero-atpve-v2] falha na chamada:', e.message);
+    await registrarPlacaFacil({ status: 0, texto: e.message, sucesso: false, placa, origem: nome, servico: NUMERO_ATPVE_V2_SERVICO });
+    return { status: 502, erro: 'O sistema do fornecedor não respondeu. Nada foi cobrado — tente novamente em alguns minutos.' };
+  }
+  const recusou = !json || status >= 400 || json.ok === false || json.sucesso === false || json.success === false || typeof json.error === 'string';
+  const dados = (json?.dados && typeof json.dados === 'object' && !Array.isArray(json.dados)) ? json.dados : json;
+
+  let pdfBuf = null;
+  if (!recusou && (json.pdf_base64 || json.arquivo_url)) {
+    const pronto = acharPdfDirectData({ pdf_base64: json.pdf_base64, arquivo_url: json.arquivo_url });
+    if (pronto?.b64) pdfBuf = Buffer.from(pronto.b64, 'base64');
+    else if (typeof json.arquivo_url === 'string' && /^https:\/\//i.test(json.arquivo_url)) {
+      try {
+        const r = await fetch(json.arquivo_url, { signal: AbortSignal.timeout(60000) });
+        const b = Buffer.from(await r.arrayBuffer());
+        if (r.ok) pdfBuf = b;
+      } catch (e) { console.error('[numero-atpve-v2] não baixou o PDF do retorno:', e.message); }
+    }
+    if (pdfBuf && pdfBuf.slice(0, 4).toString('latin1') !== '%PDF') pdfBuf = null;
+  }
+  // Sem PDF: precisa haver o número da ATPVe nos dados (qualquer chave com "atpv"
+  // ou "numero"/"número", valor de 6 dígitos ou mais).
+  let limpo = null;
+  if (!recusou && !pdfBuf && dados && typeof dados === 'object') {
+    limpo = { ...dados };
+    for (const k of ['ok', 'sucesso', 'success', 'consulta_id', 'status', 'valor_cobrado', 'arquivo_url', 'file_uri', 'pdf_base64', 'dados'])
+      delete limpo[k];
+    const temNumero = Object.entries(limpo).some(([k, v]) =>
+      /atpv|n[uú]mero|numero/i.test(k) && (typeof v === 'string' || typeof v === 'number') && String(v).replace(/\D/g, '').length >= 6);
+    if (!temNumero) limpo = null;
+  }
+  const sucesso = !!pdfBuf || !!limpo;
+  await registrarPlacaFacil({ status, json, texto, sucesso, placa, origem: nome, servico: NUMERO_ATPVE_V2_SERVICO });
+  if (!sucesso) {
+    console.error(`[numero-atpve-v2] sem resultado: HTTP ${status} ${texto.slice(0, 400)}`);
+    if (!json || [401, 402, 403].includes(status) || status >= 500) {
+      if ([401, 403].includes(status) && ADMIN_PHONE && Date.now() - placaFacilAvisoEm > 3600 * 1000) {
+        placaFacilAvisoEm = Date.now();
+        await sendWhatsApp(ADMIN_PHONE, `🚨 *Placa Fácil recusou a consulta*\nHTTP ${status}: "${String(json?.error || texto).slice(0, 150)}" (${nome}, placa ${placa}).\n\nO ${nome} está fora até resolver com o fornecedor. Nada foi cobrado do cliente.`, { marca: false }).catch(() => {});
+      }
+      return { status: 503, erro: `${CONSULTA_FORA_MSG} Nada foi cobrado.` };
+    }
+    const motivo = String(json?.motivo || json?.error || json?.erro || json?.mensagem || '').trim();
+    const msg = motivo && motivo.length <= 200 && !/[{<]/.test(motivo)
+      ? motivo.replace(/[.!?]*$/, '.')
+      : 'Número da ATPVe não encontrado para essa placa.';
+    return { status: 422, erro: `${msg} Nada foi cobrado.` };
+  }
+  if (!pdfBuf) {
+    try {
+      pdfBuf = await buildDirectDataPdfBuffer({ name: nome }, null, limpo, { placa });
+    } catch (e) {
+      console.error('[numero-atpve-v2] erro ao gerar PDF:', e.message);
+      return { status: 500, erro: 'Erro ao gerar o PDF do relatório. Nada foi cobrado.' };
+    }
+  }
+  return { pdfBuf };
+}
+
 // ── Renainf Multas (Placa Fácil Pro, servico "renainf_multas") ───────────────
 // Só no @consultar do WhatsApp e grátis para o cliente (dono, 13/11/2026): o id
 // tem soWhats:true (fora do /api/services e recusado no /api/query) e está em
@@ -12761,6 +12847,42 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
 
       await notifyAdminNewQuery(user, service, price, { placa });
       const nomeArq = `mcdespachadoria-cod-seguranca-crv-${placa}.pdf`;
+      if (user.phone)
+        await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${nomeArq}"`);
+      return res.send(pdfBuf);
+    }
+
+    // ── Numero ATPVe v2 — Placa Fácil (ver consultarNumeroAtpveV2) ──────────────
+    // Só cobra com o PDF (ou o número) em mãos.
+    if (serviceId === NUMERO_ATPVE_V2_SERVICE_ID) {
+      const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
+      if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
+        return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
+
+      const cons = await consultarNumeroAtpveV2(placa, service.name);
+      if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
+      const { pdfBuf } = cons;
+
+      await debitarConsulta(userId, price);
+      const txRow = await pool.query(
+        `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
+        [userId, price, `Consulta: ${service.name} — ${placa}`]
+      );
+      const qRow = await pool.query(
+        `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, transaction_id, result_type)
+         VALUES ($1,$2,$3,$4,'success',$5,$6,'pdf') RETURNING id`,
+        [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
+      );
+      const token = crypto.randomBytes(32).toString('hex');
+      await pool.query(
+        `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
+        [qRow.rows[0].id, userId, token, pdfBuf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+      ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
+
+      await notifyAdminNewQuery(user, service, price, { placa });
+      const nomeArq = `mcdespachadoria-numero-atpve-v2-${placa}.pdf`;
       if (user.phone)
         await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
       res.setHeader('Content-Type', 'application/pdf');
