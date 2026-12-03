@@ -122,7 +122,7 @@ const PORTAL_BASE_URL = 'https://portaldespachantes.online';
 // começa com "consultar-crlv-" — a regra de envio do PDF por WhatsApp usa esse
 // prefixo, então estes precisam ser nomeados (ver PORTAL_PLACA_MAP).
 const CRLV_PORTAL_PDF_SVCS = new Set([
-  'crlv-rj-reemissao-2', 'crlv-pe-instantaneo', 'crlv-ce-instantaneo',
+  'crlv-pe-instantaneo', 'crlv-ce-instantaneo',
   // O 'crlv-rio-reemissao-v2' saiu daqui em 01/10/2026: é da Vistocar, e o PDF
   // dele vai no WhatsApp pela regra da Vistocar (aqui iria duas vezes).
 ]);
@@ -11967,6 +11967,66 @@ async function consultarNumeroAtpveV2(placa, nomeServico) {
   return { pdfBuf };
 }
 
+// ── CRLV 2 Rio Reemissão — Placa Fácil (servico "Crlv RJ remissao") ──────────
+// Substituiu o consultar-crlv-rj2 do portal em 03/12/2026 (dono). Mesmo POST
+// { servico, placa } + chaveAcesso do Numero ATPVe v2. FORMATO DE SUCESSO AINDA
+// NÃO VISTO (TTH0C87, LUA9I62 e EQF3I59 — que o portal entregou dias antes —
+// voltaram 502 "consulta_falhou", "valor não cobrado"): a leitura aceita PDF em
+// bytes, pdf_base64 ou arquivo_url; sem PDF não cobra.
+const CRLV_RJ_PLACAFACIL_SERVICO = 'Crlv RJ remissao';
+async function consultarCrlvRjPlacaFacil(placa, nomeServico) {
+  const nome = nomeServico || 'CRLV 2 Rio Reemissão';
+  let status = 0, texto = '', json = null, buf = null;
+  try {
+    const r = await fetch(PLACAFACIL_CODSEG_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', chaveAcesso: PLACAFACIL_KEY },
+      body: JSON.stringify({ servico: CRLV_RJ_PLACAFACIL_SERVICO, placa }),
+      signal: AbortSignal.timeout(200000),
+    });
+    status = r.status;
+    buf = Buffer.from(await r.arrayBuffer());
+    if (buf.slice(0, 4).toString('latin1') !== '%PDF') {
+      texto = buf.toString('utf8');
+      try { json = JSON.parse(texto); } catch { /* tratada abaixo */ }
+      buf = null;
+    }
+  } catch (e) {
+    console.error('[crlv-rj-placafacil] falha na chamada:', e.message);
+    await registrarPlacaFacil({ status: 0, texto: e.message, sucesso: false, placa, origem: nome, servico: CRLV_RJ_PLACAFACIL_SERVICO });
+    return { status: 502, erro: 'O sistema do fornecedor não respondeu. Nada foi cobrado — tente novamente em alguns minutos.' };
+  }
+  let pdfBuf = buf && status < 400 ? buf : null;
+  const recusou = !pdfBuf && (!json || status >= 400 || json.ok === false || json.sucesso === false || json.success === false || typeof json.error === 'string');
+  if (!pdfBuf && !recusou && json && (json.pdf_base64 || json.arquivo_url)) {
+    const pronto = acharPdfDirectData({ pdf_base64: json.pdf_base64, arquivo_url: json.arquivo_url });
+    if (pronto?.b64) pdfBuf = Buffer.from(pronto.b64, 'base64');
+    else if (typeof json.arquivo_url === 'string' && /^https:\/\//i.test(json.arquivo_url)) {
+      try {
+        const r = await fetch(json.arquivo_url, { signal: AbortSignal.timeout(60000) });
+        const b = Buffer.from(await r.arrayBuffer());
+        if (r.ok) pdfBuf = b;
+      } catch (e) { console.error('[crlv-rj-placafacil] não baixou o PDF do retorno:', e.message); }
+    }
+    if (pdfBuf && pdfBuf.slice(0, 4).toString('latin1') !== '%PDF') pdfBuf = null;
+  }
+  await registrarPlacaFacil({ status, json, texto, sucesso: !!pdfBuf, placa, origem: nome, servico: CRLV_RJ_PLACAFACIL_SERVICO });
+  if (pdfBuf) return { pdfBuf };
+  console.error(`[crlv-rj-placafacil] sem resultado: HTTP ${status} ${texto.slice(0, 400)}`);
+  if (!json || [401, 402, 403].includes(status)) {
+    if ([401, 403].includes(status) && ADMIN_PHONE && Date.now() - placaFacilAvisoEm > 3600 * 1000) {
+      placaFacilAvisoEm = Date.now();
+      await sendWhatsApp(ADMIN_PHONE, `🚨 *Placa Fácil recusou a consulta*\nHTTP ${status}: "${String(json?.error || texto).slice(0, 150)}" (${nome}, placa ${placa}).\n\nO ${nome} está fora até resolver com o fornecedor. Nada foi cobrado do cliente.`, { marca: false }).catch(() => {});
+    }
+    return { status: 503, erro: `${CONSULTA_FORA_MSG} Nada foi cobrado.` };
+  }
+  const motivo = String(json.motivo || json.error || json.erro || json.mensagem || '').trim();
+  const msg = motivo && motivo.length <= 200 && !/[{<]/.test(motivo)
+    ? motivo.replace(/[.!?]*$/, '.')
+    : 'Não foi possível localizar o CRLV para essa placa.';
+  return { status: status >= 500 ? 502 : 422, erro: `${msg} Nada foi cobrado.` };
+}
+
 // ── Renainf Multas (Placa Fácil Pro, servico "renainf_multas") ───────────────
 // Só no @consultar do WhatsApp e grátis para o cliente (dono, 13/11/2026): o id
 // tem soWhats:true (fora do /api/services e recusado no /api/query) e está em
@@ -12937,6 +12997,42 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
 
       await notifyAdminNewQuery(user, service, price, { placa });
       const nomeArq = `mcdespachadoria-cod-seguranca-crv-${placa}.pdf`;
+      if (user.phone)
+        await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${nomeArq}"`);
+      return res.send(pdfBuf);
+    }
+
+    // ── CRLV 2 Rio Reemissão — Placa Fácil (ver consultarCrlvRjPlacaFacil) ─────
+    // Desde 03/12/2026 (era o consultar-crlv-rj2 do portal). Só cobra com o PDF.
+    if (serviceId === 'crlv-rj-reemissao-2') {
+      const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
+      if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
+        return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
+
+      const cons = await consultarCrlvRjPlacaFacil(placa, service.name);
+      if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
+      const { pdfBuf } = cons;
+
+      await debitarConsulta(userId, price);
+      const txRow = await pool.query(
+        `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
+        [userId, price, `Consulta: ${service.name} — ${placa}`]
+      );
+      const qRow = await pool.query(
+        `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, transaction_id, result_type)
+         VALUES ($1,$2,$3,$4,'success',$5,$6,'pdf') RETURNING id`,
+        [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
+      );
+      const token = crypto.randomBytes(32).toString('hex');
+      await pool.query(
+        `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
+        [qRow.rows[0].id, userId, token, pdfBuf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+      ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
+
+      await notifyAdminNewQuery(user, service, price, { placa });
+      const nomeArq = `crlv-rj-reemissao-2-${placa}.pdf`;
       if (user.phone)
         await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
       res.setHeader('Content-Type', 'application/pdf');
@@ -14876,7 +14972,7 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       // 24/08/2026): o rj2 substituiu a fonte Vistocar (apiclient/crlv-rj). O
       // rj3 é o Agendado, que saiu do catálogo.
       'consultar-crlv-rj':        'consultar-crlv-rj',
-      'crlv-rj-reemissao-2':      'consultar-crlv-rj2',
+      // 'crlv-rj-reemissao-2' saiu daqui em 03/12/2026: é da Placa Fácil (consultarCrlvRjPlacaFacil).
       // CRLV-e de Pernambuco (doc de 2 endpoints), que era da Vistocar
       // (apiclient/crlv-pe), e o do Ceará (doc de 1 endpoint).
       'crlv-pe-instantaneo':      'consultar-crlv-pe',
@@ -16194,29 +16290,10 @@ async function runCrlvRj2General(req, res) {
   if (placa.length !== 7) return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
 
   try {
-    let bodyBuffer;
-    try {
-      const apiRes = await fetch(`${PORTAL_BASE_URL}/consultar-crlv-rj2`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'chaveAcesso': PORTAL_DESP_KEY },
-        body: JSON.stringify({ placa }),
-      });
-      bodyBuffer = Buffer.from(await apiRes.arrayBuffer());
-    } catch (e) {
-      console.error('Erro na API portaldespachantes [crlv-rj-reemissao-2 externo]:', e.message);
-      return res.status(502).json({ error: 'Erro ao consultar a API. Tente novamente.' });
-    }
-
-    // Sucesso é o PDF em bytes; qualquer outra coisa é o JSON de erro do portal
-    // ({ error } ou { erro }), inclusive nos 401/403 de chave.
-    if (bodyBuffer.slice(0, 4).toString() !== '%PDF') {
-      let parsed;
-      try { parsed = JSON.parse(bodyBuffer.toString('utf8')); } catch { parsed = null; }
-      const errMsg = parsed?.error || parsed?.erro || parsed?.message || 'Nenhum resultado encontrado para essa consulta.';
-      console.error(`[crlv-rj-reemissao-2 externo] resposta inesperada do portal: ${bodyBuffer.toString('utf8').slice(0, 300)}`);
-      return res.status(422).json({ error: errMsg });
-    }
-    const pdfBuffer = bodyBuffer;
+    // Desde 03/12/2026 a fonte é a Placa Fácil (consultarCrlvRjPlacaFacil).
+    const cons = await consultarCrlvRjPlacaFacil(placa, 'CRLV 2 Rio Reemissão (API)');
+    if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
+    const pdfBuffer = cons.pdfBuf;
 
     await pool.query(
       `INSERT INTO api_general_queries (api_key_id, service_id, params, result_data)
