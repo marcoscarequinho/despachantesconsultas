@@ -1844,16 +1844,20 @@ function aplicarPosPagoNaTela(d) {
     ? 'vence ' + new Date(d.fatura_vence).toLocaleDateString('pt-BR')
     : 'vencimento dia 30';
 
-  // Recarga some das duas pontas (menu e topo). Recarregar no pós-pago deixaria
-  // o dinheiro parado — o consumo desse cliente vai todo para a fatura —, e o
-  // servidor recusa a rota de qualquer jeito (RECARGA_POS_PAGO_MSG).
-  document.getElementById('nav-recarga')?.classList.add('hidden');
+  // Recarga PIX continua no pós-pago (03/12/2026): ATPV-e e cancelamento de ATPV-e
+  // não entram na fatura, só saem do saldo pré-pago — então o menu e o topo mantêm
+  // a "Recarga PIX" e o topo ganha, ao lado, o atalho da "Conta Pós-paga".
+  const recMenu = document.getElementById('nav-recarga');
+  if (recMenu) recMenu.title = 'Saldo usado nas ATPV-e e no cancelamento de ATPV-e (não entram na fatura)';
   const topo = document.getElementById('topbar-recarga');
-  if (topo) {
-    topo.removeAttribute('href');
-    topo.style.cursor = 'pointer';
-    topo.onclick = () => showSection('fatura');
-    topo.textContent = '🧾 Conta Pós-paga';
+  if (topo && !document.getElementById('topbar-fatura')) {
+    const bt = document.createElement('button');
+    bt.id = 'topbar-fatura';
+    bt.type = 'button';
+    bt.className = 'btn-ghost text-xs whitespace-nowrap';
+    bt.innerHTML = '🧾 <span class="hidden sm:inline">Conta </span>Pós-paga';
+    bt.onclick = () => showSection('fatura');
+    topo.parentNode.insertBefore(bt, topo);
   }
 
   // Cartão "Saldo" da Visão Geral.
@@ -1898,17 +1902,16 @@ function aplicarPosPagoNaTela(d) {
   }
   document.getElementById('header-credits').style.color = '#b45309';
 
-  // Crédito pré-pago que sobrou de antes da virada não some, mas também não é
-  // gasto pelas consultas (debitarConsulta manda tudo para a fatura). Dizer
-  // isso em voz alta é melhor do que o cliente descobrir sozinho que o saldo
-  // dele parou de andar.
+  // Saldo pré-pago do pós-pago: só paga ATPV-e e cancelamento de ATPV-e (as demais
+  // consultas vão para a fatura). Sempre visível, com atalho para a Recarga PIX.
   const parado = document.getElementById('fatura-credito-parado');
   if (parado) {
-    const sobra = parseFloat(d.credits || 0);
-    parado.classList.toggle('hidden', !(sobra > 0));
-    if (sobra > 0) parado.innerHTML =
-      '<strong>Você ainda tem ' + fmt(sobra) + ' de crédito pré-pago.</strong> ' +
-      'Ele não é usado nas consultas da conta pós-paga — fale com o suporte para abater da fatura.';
+    const saldo = parseFloat(d.credits || 0);
+    parado.classList.remove('hidden');
+    parado.innerHTML =
+      '<strong>Saldo pré-pago: ' + fmt(saldo) + '.</strong> ' +
+      'Emissão de ATPV-e e cancelamento de ATPV-e não entram na fatura: são pagos só com saldo pré-pago (ou por PIX na hora). ' +
+      '<a href="/recarga-pix" class="underline font-semibold">💸 Recarga PIX</a>';
   }
 }
 

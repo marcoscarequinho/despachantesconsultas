@@ -66,18 +66,17 @@
       <p class="text-gray-500 mt-1">PIX sem acréscimo ou cartão. Créditos liberados automaticamente.</p>
     </div>
 
-    <!-- Conta pós-paga: não há o que recarregar (ver RECARGA_POS_PAGO_MSG no
-         server.js, que recusa a rota). O painel já esconde os atalhos, mas a
-         landing e um link salvo ainda trazem o cliente para cá. -->
-    <div id="aviso-pos-pago" class="hidden card p-8 space-y-4 text-center">
-      <div class="inline-flex items-center justify-center w-14 h-14 bg-amber-100 rounded-2xl text-3xl mx-auto">🧾</div>
-      <h2 class="font-semibold text-gray-800 text-lg">Sua conta é pós-paga</h2>
+    <!-- Conta pós-paga (03/12/2026): pode recarregar. O saldo paga só a emissão de
+         ATPV-e e o cancelamento de ATPV-e, que não entram na fatura; o resto das
+         consultas segue na fatura com vencimento dia 30. -->
+    <div id="aviso-pos-pago" class="hidden card p-5 space-y-2 border border-amber-200 bg-amber-50">
+      <h2 class="font-semibold text-gray-800">🧾 Sua conta é pós-paga</h2>
       <p class="text-gray-600 text-sm">
-        Você consulta sem precisar de saldo: o consumo entra na fatura com vencimento
-        todo dia 30. Recarregar aqui deixaria o dinheiro parado, porque as consultas
-        da sua conta não descontam crédito.
+        As consultas comuns continuam na fatura (vencimento todo dia 30). O saldo recarregado aqui
+        é usado só na <strong>emissão de ATPV-e</strong> e no <strong>cancelamento de ATPV-e</strong>,
+        que não entram na fatura.
       </p>
-      <a href="/painel" class="btn-primary inline-flex">🧾 Ir para a Conta Pós-paga</a>
+      <a href="/painel" class="text-sm font-semibold text-blue-600 underline">Ir para a Conta Pós-paga</a>
     </div>
 
     <!-- STEP 1: Formulário de valor -->
@@ -289,15 +288,8 @@
         const c = parseFloat(u.credits || 0);
         document.getElementById('saldo-display').textContent =
           'R$ ' + c.toLocaleString('pt-BR', { minimumFractionDigits: 2 });
-        // Pós-pago não recarrega: o crédito comprado aqui não seria gasto por
-        // nenhuma consulta dele. Troca a tela inteira pelo aviso.
-        if (u.pos_pago) {
-          document.getElementById('aviso-pos-pago').classList.remove('hidden');
-          document.getElementById('step-form').classList.add('hidden');
-          document.getElementById('titulo-recarga').classList.add('hidden');
-          document.getElementById('saldo-chip').classList.add('hidden');
-          document.getElementById('info-rapida').classList.add('hidden');
-        }
+        // Pós-pago recarrega para ATPV-e/cancelamento (não entram na fatura): só mostra o aviso.
+        if (u.pos_pago) document.getElementById('aviso-pos-pago').classList.remove('hidden');
       } catch { window.location.href = '/entrar'; return; }
     })();
 

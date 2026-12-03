@@ -4988,7 +4988,9 @@ app.get('/api/services', requireAuth, async (req, res) => {
         // Serviço de grupo gratuito ignora o preço fixo por usuário (catalogPrice
         // devolve 0) — é a mesma regra aplicada na cobrança em getUserServicePrice.
         price: isFreeService(s) ? 0 : (overrides[s.id] ?? (tab && tab.vendaDe(s)) ?? catalogPrice(s)),
-      }).map(o => (o.price === null || !(pagaAvulso || ehSoPix(o)) || !pagueConsultaAtivo(o)) ? o : { ...o, pagaPorConsulta: true, ...(ehSoPix(o) ? { soPix: true } : {}) }),
+      }).map(o => (o.price === null || !(pagaAvulso || soPrePago(o.id)) || !pagueConsultaAtivo(o)) ? o : { ...o, pagaPorConsulta: true, ...(ehSoPix(o) ? { soPix: true } : {}) })
+        // ATPV-e e cancelamento no pós-pago: só saldo pré-pago (o painel avisa e mostra a recarga).
+        .map(o => (!pagaAvulso && soPrePago(o.id)) ? { ...o, soPrePago: true } : o),
       consultaNaoLiberadaMsg: liberadas ? CONSULTA_FORA_DO_PARCEIRO_MSG : undefined,
     });
   } catch (err) {
@@ -9609,14 +9611,17 @@ async function resumoPosPago(userId) {
 // seguir, ou { status, body } pronto para o res. O pré-pago segue exatamente
 // como sempre foi (saldo < preço barra); o pós-pago não tem saldo a conferir —
 // o que barra é fatura vencida além da carência e o teto do ciclo.
-async function bloqueioPagamentoConsulta(userId, user, price) {
+async function bloqueioPagamentoConsulta(userId, user, price, serviceId) {
   // Consulta pelo WhatsApp já paga por PIX (ver processarPagamentoWhats): não
   // depende de saldo nem de fatura.
   if (contextoBotWhats.getStore()?.pagoPix || contextoBotWhats.getStore()?.gratis) return null;
-  if (!user.pos_pago) {
+  const prePago = !user.pos_pago || soPrePago(serviceId);
+  if (prePago) {
     if (parseFloat(user.credits) < price) {
       return { status: 400, body: {
-        error: `Saldo insuficiente. Necessário: R$ ${price.toFixed(2).replace('.', ',')}`,
+        error: user.pos_pago
+          ? `Saldo insuficiente. Necessário: R$ ${price.toFixed(2).replace('.', ',')}. ATPV-e e cancelamento de ATPV-e não entram na fatura do pós-pago: faça uma Recarga PIX (ou pague só esta consulta por PIX) para emitir.`
+          : `Saldo insuficiente. Necessário: R$ ${price.toFixed(2).replace('.', ',')}`,
       } };
     }
     return null;
@@ -9638,14 +9643,23 @@ async function bloqueioPagamentoConsulta(userId, user, price) {
   return null;
 }
 
-// Recarga de crédito no pós-pago é dinheiro parado: o consumo desse cliente vai
-// todo para a fatura e NUNCA sai de users.credits (ver debitarConsulta). Por
-// isso o painel troca a "Recarga PIX" pela "Conta Pós-paga" e as rotas de
-// recarga recusam — quem depositasse pagaria duas vezes, uma no crédito que não
-// se gasta e outra na fatura do dia 30.
-const RECARGA_POS_PAGO_MSG =
-  'Sua conta é pós-paga: as consultas entram na fatura com vencimento dia 30, não em créditos. ' +
-  'Recarregar deixaria o dinheiro parado — pague a fatura em "Conta Pós-paga", no painel.';
+// ATPV-e fora do pós-pago (dono, 03/12/2026): toda emissão de ATPV-e e o
+// cancelamento de ATPV-e são SEMPRE pré-pagos — saem de users.credits (recarga
+// PIX) ou do PIX avulso, mesmo em conta pós-paga, e nunca entram na fatura do
+// dia 30. Pelo mesmo motivo a recarga PIX voltou para o pós-pago: o crédito
+// comprado tem onde ser gasto. As demais consultas do pós-pago seguem na fatura.
+// debitarConsulta/estornarConsulta/bloqueioPagamentoConsulta sabem disso pelo
+// serviceId (parâmetro) ou, nas ~40 cobranças do processCatalogQueryInterna,
+// pelo contexto abaixo, aberto em processCatalogQuery.
+const ATPVE_SO_PREPAGO = new Set([
+  DATACRED_ATPVE_SERVICE_ID, 'atpve-vistocar-rj', 'atpve-vistocar-mg', CRDD_ATPVE_SERVICE_ID,
+  ATPVE_AGENDADA_SERVICE_ID, 'dcr-cancelamento-atpve',
+]);
+const contextoServicoPrePago = new AsyncLocalStorage();
+function soPrePago(serviceId) {
+  const id = serviceId || contextoServicoPrePago.getStore();
+  return !!id && ATPVE_SO_PREPAGO.has(id);
+}
 
 // Termos de Uso (termos.html, /termos): a recarga só é criada com a caixa
 // "Li e concordo" marcada, e a versão aceita fica no pix_payments junto com a
@@ -9657,7 +9671,7 @@ const TERMOS_RECARGA_MSG =
 // Débito de uma consulta. Ponto ÚNICO: todo lugar que cobrava com
 // "UPDATE users SET credits = credits - ..." passa por aqui, senão o pós-pago
 // consumiria saldo que ele não tem e a fatura sairia zerada.
-async function debitarConsulta(userId, amount) {
+async function debitarConsulta(userId, amount, serviceId) {
   const valor = parseFloat(amount);
   if (!(valor > 0)) return;
   // Consulta pelo WhatsApp: o cliente já pagou esta consulta por PIX. O débito
@@ -9666,7 +9680,7 @@ async function debitarConsulta(userId, amount) {
   const bot = contextoBotWhats.getStore();
   if (bot?.pagoPix && !bot.debitoPago) { bot.debitoPago = true; return; }
   const ur = await pool.query('SELECT pos_pago FROM users WHERE id=$1', [userId]);
-  if (!ur.rows[0]?.pos_pago) {
+  if (!ur.rows[0]?.pos_pago || soPrePago(serviceId)) {
     await pool.query('UPDATE users SET credits = credits - $1 WHERE id=$2', [valor, userId]);
     return;
   }
@@ -9684,7 +9698,7 @@ async function debitarConsulta(userId, amount) {
 // Estorno de uma consulta — o espelho do débito. No pós-pago devolve para a
 // fatura (nunca abaixo de zero, para um estorno de consulta de ciclo anterior
 // não virar crédito na fatura nova).
-async function estornarConsulta(userId, amount) {
+async function estornarConsulta(userId, amount, serviceId) {
   const valor = parseFloat(amount);
   if (!(valor > 0)) return;
   // Consulta do WhatsApp paga por PIX: o estorno é do PIX (processarPagamentoWhats
@@ -9692,7 +9706,7 @@ async function estornarConsulta(userId, amount) {
   const bot = contextoBotWhats.getStore();
   if (bot?.pagoPix) { bot.estornou = true; return; }
   const ur = await pool.query('SELECT pos_pago FROM users WHERE id=$1', [userId]);
-  if (!ur.rows[0]?.pos_pago) {
+  if (!ur.rows[0]?.pos_pago || soPrePago(serviceId)) {
     await pool.query('UPDATE users SET credits = credits + $1 WHERE id=$2', [valor, userId]);
     return;
   }
@@ -9734,14 +9748,14 @@ async function fecharFaturaParaCobranca(userId) {
 async function finalizePendingQuery(queryId, userId, descricao) {
   const claimed = await pool.query(
     `UPDATE queries SET status='success' WHERE id=$1 AND status='aguardando_pdf'
-     RETURNING amount, transaction_id`,
+     RETURNING amount, transaction_id, service_id`,
     [queryId]
   );
   if (!claimed.rows.length) return false;
   // Já cobrada no cadastro (ATPV-e): fechou agora, mas não há débito a fazer.
   if (claimed.rows[0].transaction_id) return true;
   const amount = parseFloat(claimed.rows[0].amount);
-  await debitarConsulta(userId, amount);
+  await debitarConsulta(userId, amount, claimed.rows[0].service_id);
   const txRow = await pool.query(
     `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
     [userId, amount, descricao]
@@ -10352,11 +10366,11 @@ async function tabelaParceiro(parceiroId) {
 async function refundQuery(queryId, userId, amount, reason) {
   if (!queryId || !userId || !(amount > 0)) return false;
   const marked = await pool.query(
-    `UPDATE queries SET status='estornado' WHERE id=$1 AND status <> 'estornado' RETURNING id`,
+    `UPDATE queries SET status='estornado' WHERE id=$1 AND status <> 'estornado' RETURNING id, service_id`,
     [queryId]
   );
   if (!marked.rows.length) return false;
-  await estornarConsulta(userId, amount);
+  await estornarConsulta(userId, amount, marked.rows[0].service_id);
   await pool.query(
     `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'refund',$2,$3)`,
     [userId, amount, `Estorno: ${reason}`]
@@ -12441,7 +12455,7 @@ async function processCatalogQuery(userId, serviceId, params, res, opcoes = {}) 
   if (chave === null)
     return res.status(409).json({ error: 'Essa mesma consulta já está em andamento. Aguarde o resultado e confira o Histórico — nada foi cobrado por este segundo envio.' });
   try {
-    return await processCatalogQueryInterna(userId, serviceId, params, res, acomp);
+    return await contextoServicoPrePago.run(serviceId, () => processCatalogQueryInterna(userId, serviceId, params, res, acomp));
   } finally {
     if (acomp.chamouFornecedor && acomp.status >= 400 && acomp.status !== 409 && !opcoes.reenvioDe)
       await registrarFalhaNova(userId, serviceId, params, acomp.erro || 'A base não respondeu.')
@@ -17498,7 +17512,6 @@ app.post('/api/cartao/recarga', requireAuth, bloquearApiPagamento, async (req, r
   try {
     const ur = await pool.query('SELECT id, name, email, cpf_cnpj, pos_pago FROM users WHERE id=$1', [req.user.id]);
     const user = ur.rows[0];
-    if (user.pos_pago) return res.status(400).json({ error: RECARGA_POS_PAGO_MSG });
 
     const cartao = await validarCartao(req.body);
     const valorCobrado = valorComAcrescimoCartao(value, cartao.tipo);
@@ -17609,7 +17622,6 @@ app.post('/api/pix/criar', requireAuth, bloquearApiPagamento, async (req, res) =
       [req.user.id]
     );
     const user = ur.rows[0];
-    if (user.pos_pago) return res.status(400).json({ error: RECARGA_POS_PAGO_MSG });
 
     const doc = (user.cpf_cnpj || '').replace(/\D/g, '');
     const docType = doc.length > 11 ? 'CNPJ' : 'CPF';
@@ -20021,7 +20033,9 @@ async function conferirPedidosWhats() {
 // 15/12/2026 00:00 (Brasília) TODAS as que cobram, menos as do grupo gratuito e
 // as duas que só existem pelo WhatsApp (soWhats/soWhatsAviso). A virada é por
 // data, na hora do pedido — não depende de cron nem de novo deploy.
-// Pós-pago fica de fora (tem fatura) e a API de chave não passa por aqui.
+// Pós-pago fica de fora (tem fatura), EXCETO nas ATPV-e e no cancelamento de
+// ATPV-e (ATPVE_SO_PREPAGO, 03/12/2026), que valem as mesmas regras do pré-pago.
+// A API de chave não passa por aqui.
 const PAGUE_CONSULTA_INICIO_GERAL = Date.UTC(2026, 11, 15, 3, 0, 0); // 15/12/2026 00:00 em UTC-3
 const PAGUE_CONSULTA_FASE_TESTE = new Set(['consultar-crlv-rj']);
 // Cancelamento de ATPV-e fora de vez, antes e depois do 15/12 (dono, 27/11/2026):
@@ -20270,7 +20284,7 @@ app.post('/api/consulta-pix', requireAuth, bloquearApiPagamento, async (req, res
     const ur = await pool.query('SELECT id, name, email, active, pos_pago FROM users WHERE id=$1', [req.user.id]);
     const user = ur.rows[0];
     if (!user?.active) return res.status(403).json({ error: 'Conta bloqueada.' });
-    if (user.pos_pago && !ehSoPix(service)) return res.status(400).json({ error: 'Sua conta é pós-paga: as consultas entram na fatura.' });
+    if (user.pos_pago && !soPrePago(service.id)) return res.status(400).json({ error: 'Sua conta é pós-paga: as consultas entram na fatura.' });
 
     const valor = Math.round((await valorConsultaPix(user.id, service, params)) * 100) / 100;
     if (!(valor > 0)) return res.status(400).json({ error: 'Não foi possível calcular o valor desta consulta. Confira os dados (UF) e tente de novo.' });
@@ -23749,7 +23763,7 @@ app.post('/api/admin/novas-pedidos/:id/tentar-cancelamento', requireAuth, requir
     }
     if (!t?.j) {
       const ur = await pool.query('SELECT id, credits, active, pos_pago, pos_pago_limite FROM users WHERE id=$1', [q.user_id]);
-      const bloqueio = await bloqueioPagamentoConsulta(q.user_id, ur.rows[0], parseFloat(q.amount));
+      const bloqueio = await bloqueioPagamentoConsulta(q.user_id, ur.rows[0], parseFloat(q.amount), 'dcr-cancelamento-atpve');
       if (bloqueio) return res.status(400).json({ error: `O cliente não pode ser cobrado agora: ${bloqueio.body.error}` });
       t = await tentarCancelamentoDataCred(d.caminho, d.corpo, { limiteMs: 90000 });
       await pool.query('UPDATE datacred_cancelamentos SET tentativas = tentativas + 1, datacred_id = COALESCE($2, datacred_id), atualizado_em = NOW() WHERE query_id=$1', [q.id, t.id]);
