@@ -7122,7 +7122,68 @@ async function extractAtpveFieldsFromPdf(pdfBuf) {
     fields[key] = m[2].trim();
   }
   Object.assign(fields, extractAtpveTabela(String(text || '')));
+  // O relatório do "Numero ATPVe v2" (rótulo numa linha, valor na seguinte) só
+  // entra se os outros formatos não acharam o número.
+  if (!fields.numeroatpve) Object.assign(fields, extractAtpveRelatorioV2(String(text || '')));
   return repairAtpveAccents(fields, pdfBuf);
+}
+
+// Terceiro formato do "Número da ATPVe": o PDF que o nosso "Numero ATPVe v2"
+// entrega (03/12/2026). Montado pelo builder genérico: seções em maiúsculas
+// (VEICULO, ATPVE, VENDEDOR, COMPRADOR, ENDERECO COMPRADOR), "Rótulo:" numa
+// linha e o valor na seguinte; sem dado vem "Nada consta". O nome do vendedor
+// não existe aqui (vem das consultas complementares). Devolve {} se não for
+// esse formato.
+function extractAtpveRelatorioV2(text) {
+  const linhas = String(text || '').split('\n').map(l => l.trim());
+  const norm = s => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]/g, '');
+  const dados = {};
+  let secao = '';
+  for (let i = 0; i < linhas.length; i++) {
+    const l = linhas[i];
+    if (!l) continue;
+    if (/^[A-Z][A-Z ]+$/.test(l)) { secao = norm(l); continue; }
+    const m = /^([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ /]*):$/.exec(l);
+    if (!m) continue;
+    const valor = linhas[i + 1] || '';
+    if (!valor || /:$/.test(valor) || semDadoUtil(valor) || /^nada consta$/i.test(valor)) continue;
+    const chave = secao + '.' + norm(m[1]);
+    if (!(chave in dados)) dados[chave] = valor;
+    i++; // o valor não pode ser lido como título de seção ("RJ", "CPF")
+  }
+  const d = k => dados[k] || '';
+  const numeroatpve = d('atpve.numeroatpve') || d('resultado.numeroatpve');
+  if (!numeroatpve) return {};
+  const digitos = v => v.replace(/\D/g, '');
+  const decimal = d('atpve.valorvendadecimal');
+  const valorvenda = /^\d+(\.\d+)?$/.test(decimal)
+    ? Number(decimal).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : '';
+  const mun = /^(.*?)\s*\/\s*([A-Z]{2})$/.exec(d('comprador.codmunicipiodescricao'));
+  const campos = {
+    numeroatpve,
+    placa: (d('veiculo.placa') || d('resultado.placa')).replace('-', ''),
+    renavam: d('veiculo.renavam') || d('resultado.renavam'),
+    chassi: d('veiculo.chassi'),
+    numerocrv: d('veiculo.numerocrv'),
+    hodometro: d('veiculo.hodometro'),
+    valorvenda,
+    ufintencaovenda: d('atpve.ufregistro'),
+    datahoraregistrointencaovenda: d('atpve.datahoraregistro'),
+    documentovendedor: digitos(d('vendedor.numerodocumento')),
+    emailvendedor: d('vendedor.email'),
+    nomecomprador: d('comprador.nome'),
+    documentocomprador: digitos(d('comprador.numerodocumento')),
+    emailcomprador: d('comprador.email'),
+    municipiocomprador: mun ? mun[1].trim() : d('comprador.codmunicipiodescricao'),
+    ufcomprador: mun ? mun[2] : d('comprador.uf'),
+    nomelogradourocomprador: d('enderecocomprador.logradouro'),
+    numeroimovelcomprador: d('enderecocomprador.numero'),
+    complementoimovelcomprador: d('enderecocomprador.complemento'),
+    bairroimovelcomprador: d('enderecocomprador.bairro'),
+    cepimovelcomprador: d('enderecocomprador.cep'),
+  };
+  return Object.fromEntries(Object.entries(campos).filter(([, v]) => v && !semDadoUtil(v)));
 }
 
 // Segundo formato do "Número da ATPVe": o relatório "Consulta de Intenção de
