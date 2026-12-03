@@ -176,6 +176,11 @@ const NUMERO_ATPVE_BRASIL_SERVICE_ID = 'numero-atpve-brasil';
 // e só por PIX no pedido — nunca saldo nem fatura. Sem entrega em 24 h, o PIX é
 // estornado com a mensagem do dono.
 const ATPVE_AGENDADA_SERVICE_ID = 'consultar-Numero-ATPVE';
+// 03/12/2026 (dono): voltou a ser automática, com o "Numero ATPVe v2" da Placa Fácil como
+// 1ª fonte do número (Consultas Fácil e despbrasil de reserva). Painel, WhatsApp e API de
+// chave de novo, pelo saldo/fatura como as outras; R$ 150,00. Religar o pedido agendado
+// (só PIX, upload no admin): true. Pedido agendado que já está na fila continua sendo entregue.
+const ATPVE_AGENDADA_ATIVA = false;
 const ATPVE_AGENDADA_PRAZO_HORAS = 24;
 const ATPVE_AGENDADA_MSG_ESTORNO = 'Número do ATPVe no momento não está disponível, por essa razão não é possível a entrega da ATPVe, seu valor foi estornado para sua conta bancária.';
 // ── DirectData (apiv3.directd.com.br) — grupo "Consultas Especiais Veículos e etc" ──
@@ -1449,10 +1454,12 @@ const SERVICES = [
   // retorna errado — ver runNumeroAtpveSupplementaryQueries. Preço fixo
   // (noMarkup) cobrindo o custo das 4 consultas + margem.
   // Desde 26/11/2026 é agendada (até 24 h), R$ 150,00 — ver ATPVE_AGENDADA_SERVICE_ID.
-  { id:ATPVE_AGENDADA_SERVICE_ID,         name:'Reemissão da ATPVe Com Comunicação de Venda', group:'Débitos e Documentação', basePrice:150.00, noMarkup:true, inputType:'placa', icon:'🔢', agendada:true,
+  { id:ATPVE_AGENDADA_SERVICE_ID,         name:'Reemissão da ATPVe Com Comunicação de Venda', group:'Débitos e Documentação', basePrice:150.00, noMarkup:true, inputType:'placa', icon:'🔢', agendada:ATPVE_AGENDADA_ATIVA,
     // noteStyle:'danger' — o aviso vira termo de aceite (fundo/texto vermelho no
     // painel), porque a limitação do QR Code precisa ser lida antes de consultar.
-    slowNote:'ENTREGA AGENDADA: o documento sai em até 24 horas (chega no WhatsApp e no Histórico). Pagamento só por PIX no pedido, sem usar o saldo; se não for entregue em 24 horas, o PIX é estornado. ATENÇÃO, ao inserir a placa você concorda com os termos: "Devido ao formato como esta ATPVe é gerada, o QR Code não faz leitura — todas as demais informações deste documento são reais. Fica a seu critério."',
+    slowNote: ATPVE_AGENDADA_ATIVA
+      ? 'ENTREGA AGENDADA: o documento sai em até 24 horas (chega no WhatsApp e no Histórico). Pagamento só por PIX no pedido, sem usar o saldo; se não for entregue em 24 horas, o PIX é estornado. ATENÇÃO, ao inserir a placa você concorda com os termos: "Devido ao formato como esta ATPVe é gerada, o QR Code não faz leitura — todas as demais informações deste documento são reais. Fica a seu critério."'
+      : 'A consulta pode levar alguns minutos (se uma base não responder, tentamos a próxima). Só é cobrada se o documento sair. ATENÇÃO, ao inserir a placa você concorda com os termos: "Devido ao formato como esta ATPVe é gerada, o QR Code não faz leitura — todas as demais informações deste documento são reais. Fica a seu critério."',
     noteStyle:'danger',
     modeloUrl:'/assets/modelo-atpve.pdf' },
   // Numero ATPVe Brasil — Consultas Fácil (despbrasil de reserva), PDF direto (ver NUMERO_ATPVE_BRASIL_SERVICE_ID).
@@ -8862,9 +8869,31 @@ async function fetchAndExtractAtpveFromConsultasFacil(placa) {
   return extractAtpveFieldsFromConsultasFacilPdf(r, Buffer.from(await r.arrayBuffer()));
 }
 
-// Duas tentativas, cada uma num fornecedor: Consultas Fácil e, se ela não
-// entregar um PDF legível, a despbrasil. Lança erro quando as duas falham.
-async function obterCamposAtpveComunicacaoVenda(placa, tag) {
+// 1ª fonte da Reemissão da ATPVe Com Comunicação de Venda desde 03/12/2026: o
+// "Numero ATPVe v2" da Placa Fácil. Ele devolve JSON e o PDF do relatório é
+// montado aqui (consultarNumeroAtpveV2), então a extração lê o formato
+// extractAtpveRelatorioV2. Sem o número da ATPVe no resultado, lança erro (e a
+// próxima fonte é tentada).
+async function fetchAndExtractAtpveFromV2(placa, tag) {
+  const r = await consultarNumeroAtpveV2(placa, 'Número ATPVe (' + (tag || 'ATPVe com Comunicação de Venda') + ')');
+  if (!r.pdfBuf) throw new Error('Numero ATPVe v2: ' + (r.erro || 'sem resultado'));
+  const fields = await extractAtpveFieldsFromPdf(r.pdfBuf);
+  if (!fields.numeroatpve) throw new Error('Numero ATPVe v2: resultado sem o número da ATPVe');
+  return fields;
+}
+
+// Fontes do número da ATPVe, em ordem: Numero ATPVe v2 (só com { v2: true }),
+// Consultas Fácil e a despbrasil. Lança erro quando todas falham. A v2 não entra
+// nas chamadas que só querem o número do CRV (reserva do Número do CRV Digital):
+// ela pode levar minutos.
+async function obterCamposAtpveComunicacaoVenda(placa, tag, opcoes = {}) {
+  if (opcoes.v2) {
+    try {
+      return await fetchAndExtractAtpveFromV2(placa, tag);
+    } catch (e) {
+      console.error(`[${tag}] ${placa}: Numero ATPVe v2 falhou (${e.message}) — tentando a Consultas Fácil.`);
+    }
+  }
   try {
     return await fetchAndExtractAtpveFromConsultasFacil(placa);
   } catch (e) {
@@ -8887,7 +8916,7 @@ async function runPublicAtpveComunicacaoVenda(params) {
 
   let fields;
   try {
-    fields = await obterCamposAtpveComunicacaoVenda(placa, 'atpve-comunicacao-venda avulsa');
+    fields = await obterCamposAtpveComunicacaoVenda(placa, 'atpve-comunicacao-venda avulsa', { v2: true });
   } catch (e) {
     console.error(`[atpve-comunicacao-venda avulsa] 2ª tentativa (despbrasil) também falhou:`, e.stack || e.message);
     throw new Error('Não foi possível gerar o documento para essa placa no momento. Tente novamente em alguns minutos ou fale com o suporte.');
@@ -9717,7 +9746,7 @@ async function bloqueioPagamentoConsulta(userId, user, price, serviceId) {
 // pelo contexto abaixo, aberto em processCatalogQuery.
 const ATPVE_SO_PREPAGO = new Set([
   DATACRED_ATPVE_SERVICE_ID, 'atpve-vistocar-rj', 'atpve-vistocar-mg', CRDD_ATPVE_SERVICE_ID,
-  ATPVE_AGENDADA_SERVICE_ID, 'dcr-cancelamento-atpve',
+  ...(ATPVE_AGENDADA_ATIVA ? [ATPVE_AGENDADA_SERVICE_ID] : []), 'dcr-cancelamento-atpve',
 ]);
 const contextoServicoPrePago = new AsyncLocalStorage();
 function soPrePago(serviceId) {
@@ -12674,7 +12703,7 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
 
   // Agendada: só no painel e só depois do PIX aprovado. No robô (PIX gerado antes
   // da mudança) o erro devolve o PIX.
-  if (serviceId === ATPVE_AGENDADA_SERVICE_ID) {
+  if (ATPVE_AGENDADA_ATIVA && serviceId === ATPVE_AGENDADA_SERVICE_ID) {
     if (noContextoWhats()) return res.status(403).json({ error: ATPVE_AGENDADA_SO_PLATAFORMA });
     if (!contextoBotWhats.getStore()?.painelPago)
       return res.status(403).json({ error: 'A Reemissão da ATPVe Com Comunicação de Venda é paga por PIX no pedido (QR Code ou copia e cola). Faça o pedido pelo painel.' });
@@ -12699,7 +12728,7 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
     const gate = await assinaturaGateDespachantes(userId, serviceId);
     if (!gate.ok) return res.status(402).json({ error: gate.error, code: gate.code });
 
-    if (serviceId === ATPVE_AGENDADA_SERVICE_ID)
+    if (ATPVE_AGENDADA_ATIVA && serviceId === ATPVE_AGENDADA_SERVICE_ID)
       return await pedirAtpveAgendada(user, service, price, params, res);
 
     // ── Assinatura Digital (Assinafy) ─────────────────────────────────────────
@@ -15216,9 +15245,21 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
     } else if (body !== null) {
       fetchOpts.body = JSON.stringify(body);
     }
-    let apiRes = await fetch(apiUrl, fetchOpts);
+    // Reemissão da ATPVe Com Comunicação de Venda: a 1ª fonte é o Numero ATPVe v2
+    // (03/12/2026). Se ela entregar, a Consultas Fácil (R$ 5,00 por chamada) nem é
+    // chamada — o apiRes vira uma resposta vazia e os campos já vêm prontos; se não,
+    // segue o caminho de sempre (Consultas Fácil e despbrasil).
+    let atpveV2Fields = null;
+    if (serviceId === 'consultar-Numero-ATPVE' && !ATPVE_AGENDADA_ATIVA) {
+      try {
+        atpveV2Fields = await fetchAndExtractAtpveFromV2(String(params?.placa || '').toUpperCase().replace(/[s-]/g, ''), serviceId);
+      } catch (e) {
+        console.error(`[${serviceId}] Numero ATPVe v2 falhou (${e.message}) — tentando a Consultas Fácil.`);
+      }
+    }
+    let apiRes = atpveV2Fields ? new Response('', { status: 200 }) : await fetch(apiUrl, fetchOpts);
     // Antes de qualquer reserva trocar o apiRes (ver Numero ATPVe Brasil abaixo).
-    if (apiUrl.startsWith(CONSULTASFACIL_BASE_URL))
+    if (!atpveV2Fields && apiUrl.startsWith(CONSULTASFACIL_BASE_URL))
       await registrarConsultaFacil(apiRes, body?.placa, service?.name || serviceId);
     // ATPV-e: cidade recusada pelo nome do IBGE ("PARATY/RJ DO COMPRADOR NAO
     // LOCALIZADO") vai de novo com o nome da tabela do Detran — ver
@@ -15555,7 +15596,7 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
         // (2ª). As duas falhando, recusa explicada, sempre antes do débito.
         let fields;
         try {
-          fields = await extractAtpveFieldsFromConsultasFacilPdf(apiRes, bodyBuffer);
+          fields = atpveV2Fields || await extractAtpveFieldsFromConsultasFacilPdf(apiRes, bodyBuffer);
         } catch (e) {
           console.error(`[${serviceId}] ${placaUpper}: Consultas Fácil falhou (${e.message}) — tentando a despbrasil.`);
           try {
@@ -17129,11 +17170,11 @@ const PUBLIC_PAY_SERVICES = {
 // consultas complementares, igual à versão logada (R$120), com margem maior pela
 // customização de comprador/vendedor/data.
 const PUBLIC_ATPVE_COMUNICACAO_VENDA_ID    = 'atpve-comunicacao-venda';
-const PUBLIC_ATPVE_COMUNICACAO_VENDA_PRICE = 140.00;
+const PUBLIC_ATPVE_COMUNICACAO_VENDA_PRICE = 160.00; // era 140,00 até 03/12/2026
 // Desativada em 26/11/2026 (dono): era automática e as bases do Número da ATPVe
 // caíram. No painel a consulta virou agendada. Era o único serviço da página,
 // então ela só avisa. Religar: true.
-const PUBLIC_ATPVE_COMUNICACAO_VENDA_ATIVA = false;
+const PUBLIC_ATPVE_COMUNICACAO_VENDA_ATIVA = !ATPVE_AGENDADA_ATIVA; // religada em 03/12/2026 (dono)
 const PUBLIC_ATPVE_DESATIVADA_MSG = 'A consulta avulsa da Reemissão da ATPVe Com Comunicação de Venda foi desativada. Ela agora é feita pela plataforma, com entrega em até 24 horas.';
 
 async function callInfosimples(service, params) {
@@ -19613,6 +19654,8 @@ const BOT_WHATS_MENU = [
   // Dono, 23/11/2026: no lugar da Reemissão ATPV-e (PDF) da DataCred. Só a placa:
   // o chassi vem da Consulta Veicular Nacional e a 2ª via sai pela Reemissão ATPV-e (Chassi).
   { id: 'atpve-placa-whats', rotulo: '📝 Reemissão ATPV-e (só Placa)' },
+  // Dono, 03/12/2026: de volta ao WhatsApp, automática (Numero ATPVe v2 como 1ª fonte).
+  { id: ATPVE_AGENDADA_SERVICE_ID, rotulo: '🔢 Reemissão da ATPVe Com Comunicação de Venda' },
   // Dono, 18/11/2026: só pelo WhatsApp (soWhatsAviso); o painel abre o aviso do @consultar.
   { id: 'crlve-comunicacao-venda', rotulo: '🚘 CRLV-e Rio, com Comunicação de Venda e ou Intenção de Venda, ou Gravame' },
   { id: 'dcr-pacote-completa-top', rotulo: '🚘 Pacote Veicular Completa TOP' },
@@ -20230,7 +20273,7 @@ const ehConsultaAgendada = svc => svc.group === 'CRLV-e Agendado' || /^(crlv-age
 // ATPVe Rio v2 (24/11/2026, dono): só por PIX na hora — nunca saldo nem fatura — e
 // desde já, sem esperar o 15/12/2026. Se o ATPV-e não sair, o PIX é devolvido.
 // A ATPVe com Comunicação de Venda (agendada) também, desde 26/11/2026.
-const ehSoPix = svc => svc?.id === CRDD_ATPVE_SERVICE_ID || svc?.id === ATPVE_AGENDADA_SERVICE_ID;
+const ehSoPix = svc => svc?.id === CRDD_ATPVE_SERVICE_ID || (ATPVE_AGENDADA_ATIVA && svc?.id === ATPVE_AGENDADA_SERVICE_ID);
 function pagueConsultaAtivo(service) {
   if (!service || service.unavailable || service.soWhats || service.soWhatsAviso || isFreeService(service) || ehConsultaAgendada(service)) return false;
   // Cobrada só na transmissão (saldo/fatura): PIX antes do Inserir cobraria sem entrega.
@@ -20472,7 +20515,7 @@ app.post('/api/consulta-pix', requireAuth, bloquearApiPagamento, async (req, res
     const valor = Math.round((await valorConsultaPix(user.id, service, params)) * 100) / 100;
     if (!(valor > 0)) return res.status(400).json({ error: 'Não foi possível calcular o valor desta consulta. Confira os dados (UF) e tente de novo.' });
 
-    if (serviceId === ATPVE_AGENDADA_SERVICE_ID) {
+    if (ATPVE_AGENDADA_ATIVA && serviceId === ATPVE_AGENDADA_SERVICE_ID) {
       const placa = placaAtpveAgendada(params);
       if (!placaAtpveAgendadaOk(placa)) return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
       if (await atpveAgendadaJaPedida(user.id, placa)) return res.status(409).json({ error: atpveAgendadaRepetidaMsg(placa) });
@@ -20633,7 +20676,7 @@ async function processarMensagemBot(phone, texto) {
 
   if (sessao.etapa === 'placa') {
     // Conversa aberta antes de a consulta sair do menu: não gera PIX.
-    if (d.serviceId === ATPVE_AGENDADA_SERVICE_ID) {
+    if (ATPVE_AGENDADA_ATIVA && d.serviceId === ATPVE_AGENDADA_SERVICE_ID) {
       await encerrarSessaoBot(chave);
       return sendWhatsApp(phone, ATPVE_AGENDADA_SO_PLATAFORMA);
     }

@@ -47,7 +47,7 @@
 
     <div class="text-center">
       <h1 class="text-2xl md:text-3xl font-bold text-blue-900">Consulta Avulsa — Reemissão da ATPVe Com Comunicação de Venda</h1>
-      <p class="text-gray-600 mt-2">Sem cadastro e sem mensalidade: preencha, pague <strong>R$ 140,00</strong> no PIX e receba o documento na hora. No cartão há acréscimo.</p>
+      <p class="text-gray-600 mt-2">Sem cadastro e sem mensalidade: preencha, pague <strong>R$ 160,00</strong> no PIX e receba o documento na hora. No cartão há acréscimo.</p>
       <p id="cliente-badge" class="hidden mt-2 inline-block text-sm font-semibold text-green-700 bg-green-50 border border-green-200 px-3 py-1 rounded-full"></p>
     </div>
 
@@ -68,7 +68,7 @@
         <div class="text-3xl mb-2">🔢</div>
         <h2 class="font-bold text-blue-900 text-lg">Reemissão da ATPVe Com Comunicação de Venda</h2>
         <p class="text-sm text-gray-600 mt-1">Gera o documento oficial de Autorização para Transferência de Propriedade do Veículo já com os dados da venda combinada entre comprador e vendedor.</p>
-        <div class="mt-3 font-bold text-orange-600">R$ 140,00</div>
+        <div class="mt-3 font-bold text-orange-600">R$ 160,00</div>
       </div>
     </div>
 
@@ -110,7 +110,7 @@
         </p>
       </div>
 
-      <button id="btn-pagar" onclick="submitOrder()" class="btn-primary w-full">Gerar PIX de R$ 140,00</button>
+      <button id="btn-pagar" onclick="submitOrder()" class="btn-primary w-full">Gerar PIX de R$ 160,00</button>
       <p class="text-xs text-gray-400 text-center">A consulta só é realizada após a confirmação do pagamento. Pagamento processado pelo Mercado Pago.</p>
     </div>
 
@@ -277,7 +277,7 @@ function atualizarAviso() {
   btn.textContent = metodo === 'link'
     ? '💳 Pagar pelo link do Mercado Pago'
     : metodo === 'pix'
-    ? 'Gerar PIX de R$ 140,00'
+    ? 'Gerar PIX de R$ 160,00'
     : 'Pagar no cartão de ' + PagamentoCartao.rotuloTipo(metodo);
 }
 
