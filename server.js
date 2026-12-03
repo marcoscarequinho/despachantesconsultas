@@ -1462,7 +1462,7 @@ const SERVICES = [
     slowNote:'A consulta pode levar até 3 minutos (se a primeira base não responder, tentamos uma segunda). Só é cobrada se o PDF sair.' },
   // Numero ATPVe v2 — Placa Fácil (host facilplacaa.com.br), 03/12/2026. Ver consultarNumeroAtpveV2.
   { id:'numero-atpve-v2', name:'Numero ATPVe v2', group:'Débitos e Documentação', basePrice:12.00, noMarkup:true, inputType:'placa', icon:'🔢',
-    slowNote:'A consulta pode levar até 2 minutos. Só é cobrada se o resultado sair.' },
+    slowNote:'A consulta pode levar até 5 minutos. Só é cobrada se o resultado sair.' },
   // CRLV-e Rio, com Comunicação de Venda (09/10/2026): Licenciamento + BIN e
   // Consulta Comunicado do portal montados no modelo do CRLV-e — ver
   // gerarCrlveComunicacaoVenda. Só sai com comunicação de venda, intenção de venda ou gravame.
@@ -11812,7 +11812,7 @@ async function consultarNumeroAtpveV2(placa, nomeServico) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', chaveAcesso: PLACAFACIL_KEY },
       body: JSON.stringify({ servico: NUMERO_ATPVE_V2_SERVICO, placa }),
-      signal: AbortSignal.timeout(130000),
+      signal: AbortSignal.timeout(280000),
     });
     status = r.status;
     texto = await r.text();
