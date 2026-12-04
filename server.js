@@ -11173,6 +11173,19 @@ function validarAtpveDataCred(c, anexos) {
   if (c.uf === 'PR' && (!c.crv_numero || !c.vendedor_email || !c.comprador_email)) return 'No PR o Detran pede o número do CRV e o e-mail do vendedor e do comprador.';
   if (c.uf === 'DF' && (!c.vendedor_email || !c.comprador_email)) return 'No DF o Detran pede o e-mail do vendedor e do comprador.';
   if (c.uf === 'RS' && !c.comprador_email) return 'No RS o Detran pede o e-mail do comprador.';
+  // Cidade e UF do comprador: o formulário marca como obrigatórios e a ficha do RS os exige.
+  if (!c.comprador_cidade || !/^[A-Z]{2}$/.test(c.comprador_uf || '')) return 'Informe a cidade e a UF do comprador (o CEP preenche).';
+  // DF e GO: o documento assinado pelo vendedor (VE-15 / procuração) só sai com estes
+  // campos — ficha do fornecedor (GET /comunicados-venda/formulario, 04/12/2026). Antes
+  // a API aceitava sem eles e o pedido travava na conferência.
+  if (['DF', 'GO'].includes(c.uf)) {
+    if (!/^[A-HJ-NPR-Z0-9]{17}$/.test(c.chassi || '')) return `Em ${c.uf} o Detran pede o chassi (17 caracteres, sem as letras I, O e Q).`;
+    if (!c.vendedor_rg || !c.vendedor_orgao_expedidor) return `Em ${c.uf} informe o RG e o órgão expedidor do vendedor.`;
+    if ((c.vendedor_cep || '').length !== 8) return `Em ${c.uf} informe o CEP do vendedor (8 dígitos).`;
+  }
+  if (c.uf === 'DF' && !(c.vendedor_celular || '').length) return 'No DF informe o celular do vendedor.';
+  if (c.uf === 'GO' && (!c.vendedor_rua || !c.vendedor_municipio || !c.vendedor_uf_endereco))
+    return 'Em GO informe rua, município e UF do endereço do vendedor.';
   if (DATACRED_ATPVE_UFS_ANEXO.has(c.uf) && !anexos.length)
     return ['DF', 'GO', 'PR', 'RS'].includes(c.uf)
       ? `Em ${c.uf} anexe o documento assinado pelo vendedor no gov.br (gere pelo botão do formulário) e os documentos do veículo.`

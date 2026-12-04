@@ -2635,6 +2635,36 @@ function apiExampleParams(inputType) {
         crv: { numero: '123456789012', codigo_seguranca: '00000000000', numero_via: '1', data_emissao: '01/01/2020', uf_emissao: 'RJ' },
       },
     },
+    // Mesmos campos do buildParams (formulário do painel).
+    declaracao_residencia: {
+      cpf: '00000000000', nome: 'NOME COMPLETO', nomeSocial: '',
+      documentoIdentidade: '000000000', orgaoExpedidor: 'DETRAN RJ',
+      nacionalidade: 'BRASILEIRA', naturalidade: 'RIO DE JANEIRO',
+      telefone: '(21) 0000-0000', celular: '(21) 90000-0000', email: 'cliente@email.com',
+      endereco: 'RUA EXEMPLO', numero: '100', complemento: '', cep: '20000000',
+      uf: 'RJ', cidade: 'RIO DE JANEIRO', bairro: 'CENTRO',
+    },
+    contrato_aluguel: {
+      tipo: 'residencial', /* ou 'comercial' */ locatarioCpfCnpj: '00000000000', locatarioNome: 'NOME DO LOCATÁRIO',
+      locadorCpfCnpj: '11111111111', locadorNome: 'NOME DO LOCADOR',
+      enderecoLocacao: 'RUA EXEMPLO, 100 - CENTRO - RIO DE JANEIRO/RJ',
+      dataInicio: '01/01/2027', dataFim: '31/12/2027', valorAluguel: '1500,00',
+    },
+    procuracao_veicular: {
+      outorganteNome: 'NOME DO OUTORGANTE', outorganteCpfCnpj: '00000000000', outorganteEndereco: 'RUA EXEMPLO, 100 - RIO DE JANEIRO/RJ',
+      outorgadoNome: 'NOME DO OUTORGADO', outorgadoCpfCnpj: '11111111111',
+      placa: 'ABC1D23', marcaModelo: 'MARCA/MODELO', chassi: '9BWZZZ377VT004251', renavam: '00000000000',
+      cor: 'BRANCA', anoFabricacao: '2020', anoModelo: '2021',
+    },
+    nota_prestacao_servicos: {
+      matriculaCrdd: 'RJ 12.345', prestadorCpfCnpj: '00000000000', prestadorNome: 'NOME DO DESPACHANTE',
+      tomadorCpfCnpj: '11111111111', tomadorNome: 'NOME DO CLIENTE',
+      discriminacaoServicos: 'Transferência de propriedade do veículo ABC1D23', valorTotal: '350,00',
+    },
+    assinatura_digital: {
+      arquivoBase64: 'JVBERi0x...', nomeArquivo: 'documento.pdf',
+      nome: 'NOME DE QUEM VAI ASSINAR', email: 'assinante@email.com', whatsapp: '21900000000',
+    },
     asd: {
       logo: 'rj',
       servico: 'Transferência de Propriedade', uf: 'RJ', contratante: 'NOME DO CONTRATANTE',
@@ -2675,8 +2705,10 @@ function apiAtpveExtras(s) {
     ['PR', 'crv_numero'],
     ['DF, PR, SP', 'vendedor_email e comprador_email'],
     ['RS', 'comprador_email'],
-    ['DF, GO', 'vendedor_celular, vendedor_rg, vendedor_orgao_expedidor, vendedor_cep, vendedor_rua, vendedor_numero, vendedor_bairro, vendedor_municipio, vendedor_uf_endereco'],
-    ['GO', 'vendedor_estado_civil, comprador_rg'],
+    ['DF, GO', 'vendedor_rg, vendedor_orgao_expedidor, vendedor_cep, vendedor_rua, vendedor_numero, vendedor_bairro, vendedor_municipio, vendedor_uf_endereco'],
+    ['DF', 'vendedor_celular'],
+    ['GO', 'vendedor_estado_civil, comprador_rg (opcionais: vendedor_quadra, vendedor_lote)'],
+    ['PR', 'local_assinatura (cidade da assinatura; opcional, o documento sai incompleto sem ele)'],
     ['DF, GO, MS, PR, RS, SP', 'anexos: [{ "nome": "crlv.pdf", "base64": "..." }] (PDF, JPG, PNG ou WEBP)'],
   ];
   campos = campos.filter(([ufs]) => ufs.split(', ').includes(s.ufAtpve));
@@ -2747,6 +2779,10 @@ if ((res.headers.get('content-type') || '').includes('application/pdf')) {
       <pre id="apidoc-code" class="text-xs bg-gray-900 text-gray-100 rounded-lg p-3 overflow-x-auto whitespace-pre">${escapeHtml(code)}</pre>
     </div>`;
   if (s.ufAtpve) wrap.insertAdjacentHTML('beforeend', apiAtpveExtras(s));
+  // Formulários longos (dezenas de campos aninhados): o exemplo completo não cabe aqui.
+  if (['contrato_social', 'arrendamento_veicular', 'recurso_multa'].includes(s.inputType))
+    wrap.insertAdjacentHTML('beforeend', `<div class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
+      Este serviço tem um corpo extenso (partes, endereços, cláusulas, aninhados). O exemplo acima só mostra o formato; para o corpo completo, peça o modelo ao suporte pelo WhatsApp (22) 99995-1574.</div>`);
 }
 
 function copyApiDocCode(btnEl) {

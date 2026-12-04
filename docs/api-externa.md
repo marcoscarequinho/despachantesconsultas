@@ -65,9 +65,13 @@ Conforme a UF:
 | PR | `crv_numero` |
 | DF, PR, SP | `vendedor_email`, `comprador_email` |
 | RS | `comprador_email` |
-| DF, GO | `vendedor_celular`, `vendedor_rg`, `vendedor_orgao_expedidor`, `vendedor_cep`, `vendedor_rua`, `vendedor_numero`, `vendedor_bairro`, `vendedor_municipio`, `vendedor_uf_endereco` |
-| GO | `vendedor_estado_civil`, `comprador_rg` |
+| DF, GO | `vendedor_rg`, `vendedor_orgao_expedidor`, `vendedor_cep`, `vendedor_rua`, `vendedor_numero`, `vendedor_bairro`, `vendedor_municipio`, `vendedor_uf_endereco` |
+| DF | `vendedor_celular` |
+| GO | `vendedor_estado_civil`, `comprador_rg`; opcionais: `vendedor_quadra`, `vendedor_lote` |
+| PR | `local_assinatura` (cidade da assinatura; opcional, mas sem ele o documento sai incompleto) |
 | DF, GO, MS, PR, RS, SP | `anexos` |
+
+Opcional em qualquer UF: `comprador_complemento` (até 11 caracteres). `vendedor_email` e `comprador_email` também podem ser enviados em qualquer UF.
 
 `anexos` é uma lista de até 8 arquivos `{ "nome": "crlv.pdf", "base64": "..." }` (PDF, JPG, PNG ou WEBP). Em DF, GO, PR e RS inclua o documento assinado pelo vendedor no gov.br. **O corpo inteiro da requisição não pode passar de 4 MB.**
 
@@ -119,6 +123,32 @@ Não reenvie um pedido sem antes conferir a lista.
   "numero_atpve": "000000000000", "numero_duda": "0000000000", "vendedor_documento": "00000000000" }
 ```
 
+## CRLV-e Rio de Janeiro — CRLV 2 Rio Reemissão V3
+
+`POST /api/v1/crlv-rj-reemissao-v3` — R$ 50,00, cobrado só quando o PDF é entregue. Só placa do **Rio de Janeiro**.
+
+| Campo | Descrição |
+|---|---|
+| `placa` | Obrigatório. Formato `ABC1D23` (hífen e espaço são ignorados) |
+
+Não há outros campos: a UF, o RENAVAM e o CPF/CNPJ não são enviados.
+
+```javascript
+const res = await fetch('https://www.despachantesconsultas.com.br/api/v1/crlv-rj-reemissao-v3', {
+  method: 'POST',
+  headers: { 'X-API-Key': 'mcd_SUA_CHAVE', 'Content-Type': 'application/json' },
+  body: JSON.stringify({ placa: 'ABC1D23' }),
+});
+
+if ((res.headers.get('content-type') || '').includes('application/pdf')) {
+  const pdf = Buffer.from(await res.arrayBuffer()); // CRLV-e em PDF
+} else {
+  const j = await res.json(); // { error }
+}
+```
+
+A resposta é o PDF (`application/pdf`) e a requisição pode levar alguns minutos. Quando o CRLV da placa não é localizado, a resposta é `422` com o motivo (por exemplo, "Não foi possível localizar o CRLV para essa placa… Nada foi cobrado.") — **nada é cobrado**. Fornecedor fora do ar volta `502` ou `503`, também sem cobrança.
+
 ## Códigos de erro
 
 | HTTP | Significado |
@@ -129,7 +159,7 @@ Não reenvie um pedido sem antes conferir a lista.
 | `403` | Conta bloqueada ou chave sem permissão |
 | `404` | Serviço ou pedido não encontrado |
 | `409` | Pedido repetido, ou PDF pedido antes de sair |
-| `422` | O Detran recusou |
+| `422` | O Detran ou o fornecedor recusou (ex.: CRLV não localizado) |
 | `502` / `503` | Fornecedor ou Detran fora — tente mais tarde |
 
 Corpo de erro: `{ "error": "mensagem em português" }`. Requisições com erro não são cobradas.
