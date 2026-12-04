@@ -104,6 +104,7 @@
     <div class="min-w-0">
       <div id="user-name"  class="text-white text-sm font-semibold truncate">Carregando...</div>
       <div id="user-email" class="text-blue-300 text-xs truncate"></div>
+      <div id="user-numero" class="text-blue-200 text-xs font-semibold truncate"></div>
     </div>
   </div>
 
@@ -1674,6 +1675,7 @@ async function init() {
     document.getElementById('topbar-avatar').textContent = initial;
     document.getElementById('user-name').textContent     = currentUser.name;
     document.getElementById('user-email').textContent    = currentUser.email;
+    document.getElementById('user-numero').textContent   = currentUser.id ? `Nº de usuário: ${currentUser.id}` : '';
     document.getElementById('topbar-name').textContent   = currentUser.name.split(' ')[0];
     document.getElementById('profile-name').value        = currentUser.name  || '';
     document.getElementById('profile-email').value       = currentUser.email || '';
