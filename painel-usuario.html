@@ -2589,10 +2589,10 @@ function apiExampleParams(inputType) {
     // só nas UFs que pedem (DF, GO, MS, PR, RS, SP); o corpo vai até 4 MB.
     dcr_atpve: {
       confirmar: true, uf: 'RJ', placa: 'ABC1D23', renavam: '00000000000',
-      ano_fabricacao: '2020', ano_modelo: '2021',
-      vendedor_documento: '00000000000', vendedor_nome: 'NOME DO VENDEDOR',
-      comprador_documento: '11111111111', comprador_nome: 'NOME DO COMPRADOR',
-      comprador_cep: '20000000', comprador_rua: 'RUA EXEMPLO', comprador_numero: '100',
+      ano_fabricacao: '2020', ano_modelo: '2021', crv_numero: '',
+      vendedor_documento: '00000000000', vendedor_nome: 'NOME DO VENDEDOR', vendedor_email: 'vendedor@email.com',
+      comprador_documento: '11111111111', comprador_nome: 'NOME DO COMPRADOR', comprador_email: 'comprador@email.com',
+      comprador_cep: '20000000', comprador_rua: 'RUA EXEMPLO', comprador_numero: '100', comprador_complemento: '',
       comprador_bairro: 'CENTRO', comprador_cidade: 'RIO DE JANEIRO', comprador_uf: 'RJ',
       comprador_city_id: '6001',
       venda_data: '01/12/2026', venda_valor: '10000,00',
@@ -2723,7 +2723,8 @@ function apiAtpveExtras(s) {
     </div>
     <div>
       <div class="text-xs text-gray-400 mb-1">Campos a mais em ${s.ufAtpve}</div>
-      ${campos.length ? campos.map(([, c]) => `<div class="text-xs text-gray-700">• ${escapeHtml(c)}</div>`).join('') : '<div class="text-xs text-gray-700">Nenhum além do exemplo.</div>'}
+      ${campos.length ? campos.map(([, c]) => `<div class="text-xs text-gray-700">• ${escapeHtml(c)}</div>`).join('') : '<div class="text-xs text-gray-700">Nenhum obrigatório além do exemplo.</div>'}
+      <div class="text-xs text-gray-500 mt-1">Opcionais em qualquer UF (já no exemplo): crv_numero, vendedor_email, comprador_email e comprador_complemento (até 11 caracteres). Pode deixar em branco ou omitir.</div>`
     </div>`;
 }
 
