@@ -1770,6 +1770,9 @@ const SERVICES = [
   // Bin Placa (Placa Fácil Pro, host novo facilplacaa.com.br, servico "Bin Placa"): base do Detran
   // por placa, custo R$ 0,09, R$ 5,00 fixo (dono, 17/11/2026). Ver BIN_PLACA_SERVICE_ID.
   { id:'bin-placa', name:'Bin Placa', group:'Consultas Básicas', basePrice:5.00, noMarkup:true, inputType:'placa', icon:'🔎' },
+  // Endereço Proprietário base RENAVAM (Placa Fácil Pro, servico "Endereco Proprietario-base renavam"):
+  // R$ 5,00 fixo, grupo Débitos e Documentação (dono, 04/12/2026). Ver ENDERECO_PROP_SERVICE_ID.
+  { id:'endereco-proprietario-renavam', name:'Endereço Proprietário base RENAVAM', group:'Débitos e Documentação', basePrice:5.00, noMarkup:true, inputType:'placa', icon:'📍' },
   // Placa Serpro (Placa Fácil Pro): SÓ no @consultar, R$ 3,00 fixo (dono, 13/11/2026). Ver SERPRO_SERVICE_ID.
   { id:'placa-serpro-whats', name:'Placa Serpro', group:'Consultas Básicas', basePrice:3.00, noMarkup:true, inputType:'placa', icon:'🔎', soWhats:true },
   // Placa Serpro Débitos (Placa Fácil Pro): SÓ no @consultar, R$ 4,50 fixo (dono, 13/11/2026). Ver SERPRO_DEBITOS_SERVICE_ID.
@@ -12227,6 +12230,142 @@ function buildBinPlacaPdfBuffer(service, placa, resp) {
     } catch (e) { reject(e); }
   });
 }
+// Endereço Proprietário base RENAVAM (servico "Endereco Proprietario-base renavam", host
+// PLACAFACIL_CODSEG_URL, 04/12/2026): JSON solto na raiz { success, placa, renavam, veiculo,
+// proprietario, endereco, arrendatario, endereco_arrendatario, indica_comunicado_venda(_descricao) },
+// sem PDF — o relatório é montado aqui. Só cobra com proprietário ou endereço na mão.
+const ENDERECO_PROP_SERVICE_ID = 'endereco-proprietario-renavam';
+function buildEnderecoProprietarioPdfBuffer(service, placa, d) {
+  return new Promise((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({ size: 'A4', margin: 50 });
+      const chunks = [];
+      doc.on('data', c => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+      const now = new Date();
+      const t = x => {
+        if (x === null || x === undefined || String(x).trim() === '' || String(x).trim() === '0') return 'Nada consta';
+        const s = String(x).trim();
+        return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10).split('-').reverse().join('/') : s;
+      };
+      const v = d.veiculo || {}, p = d.proprietario || {}, e = d.endereco || {};
+      const a = d.arrendatario || {}, ea = d.endereco_arrendatario || {};
+      const cep = c => { const n = String(c || '').replace(/\D/g, ''); return n.length === 8 ? `${n.slice(0, 5)}-${n.slice(5)}` : 'Nada consta'; };
+      const temArr = !!(String(a.nome || '').trim() || String(a.num_documento || '').trim());
+      pdfReportHeader(doc, service.name.toUpperCase(), now);
+      pdfBar(doc, 'VEÍCULO');
+      pdfFieldGrid(doc, [
+        ['Placa', maskPlacaDisplay(placa)], ['Renavam', t(d.renavam || v.renavam)],
+        ['Chassi', t(v.chassi)], ['Marca / Modelo', t(v.cod_marca_modelo_descricao)],
+        ['Ano de fabricação', t(v.ano_fabricacao)], ['UF de jurisdição', t(v.uf_juridicao)],
+        ['Município de emplacamento', t(v.cod_municipio_emplac_descricao)],
+        ['Comunicação de venda', String(d.indica_comunicado_venda) === '1' ? 'Sim' : 'Não'],
+      ]);
+      doc.moveDown(0.4);
+      pdfBar(doc, 'PROPRIETÁRIO');
+      pdfFieldGrid(doc, [
+        ['Nome', t(p.nome)], ['Documento', `${t(p.tipo_documento_descricao)} ${t(p.num_documento)}`.replace('Nada consta Nada consta', 'Nada consta')],
+        ['Origem do endereço', t(p.origem_endereco_descricao)], ['Endereço atualizado em', t(p.data_atualizacao_endereco_iso)],
+      ]);
+      doc.moveDown(0.4);
+      pdfBar(doc, 'ENDEREÇO DO PROPRIETÁRIO');
+      pdfFieldGrid(doc, [
+        ['Logradouro', t(e.logradouro)], ['Número', t(e.numero)],
+        ['Complemento', t(e.complemento)], ['Bairro', t(e.bairro)],
+        ['Município', t(e.cod_municipio_descricao)], ['UF', t(e.uf)], ['CEP', cep(e.cep)],
+      ]);
+      if (temArr) {
+        doc.moveDown(0.4);
+        pdfBar(doc, 'ARRENDATÁRIO');
+        pdfFieldGrid(doc, [
+          ['Nome', t(a.nome)], ['Documento', t(a.num_documento)],
+          ['Logradouro', t(ea.logradouro)], ['Número', t(ea.numero)], ['Bairro', t(ea.bairro)],
+          ['UF', t(ea.uf)], ['CEP', cep(ea.cep)],
+        ]);
+      }
+      doc.moveDown(0.4);
+      pdfReportFooter(doc, now);
+      doc.end();
+    } catch (e) { reject(e); }
+  });
+}
+// Base Estadual V2 (servico "Base Estadual V2", host PLACAFACIL_CODSEG_URL, 04/12/2026, dono):
+// no lugar do base-estadual do portal. JSON solto na raiz { resumo_restricoes, indicadores,
+// restricoes[], veiculo{PascalCase}, proprietario, proprietario_detalhado, registro,
+// faturamento, documentos, debitos{ total, detalhamento, resumo } } — o relatório é montado aqui.
+// Formato visto só pelo exemplo da doc deles (a API real respondia 503 de origem no dia).
+function buildBaseEstadualV2PdfBuffer(service, placa, d) {
+  return new Promise((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({ size: 'A4', margin: 50 });
+      const chunks = [];
+      doc.on('data', c => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+      const now = new Date();
+      const t = x => {
+        if (x === true) return 'Sim';
+        if (x === false) return 'Não';
+        if (x === null || x === undefined || String(x).trim() === '') return 'Nada consta';
+        const s = String(x).trim();
+        return /^\d{4}-\d{2}-\d{2}(T|$)/.test(s) ? s.slice(0, 10).split('-').reverse().join('/') : s;
+      };
+      const v = d.veiculo || {}, p = d.proprietario_detalhado || d.proprietario || {};
+      const ind = d.indicadores || {};
+      const db = d.debitos || {}, det = db.detalhamento || {};
+      const brl = n => Number.isFinite(Number(n)) && n !== null && n !== '' ? fmtMoneyBRL(Number(n)) : 'Nada consta';
+      const restricoes = (Array.isArray(d.restricoes) ? d.restricoes : []).map(r => String(r || '').trim()).filter(r => r && !/^SEM RESTRI/i.test(r));
+      pdfReportHeader(doc, service.name.toUpperCase(), now);
+      pdfBar(doc, 'IDENTIFICAÇÃO');
+      pdfFieldGrid(doc, [
+        ['Placa', maskPlacaDisplay(placa)], ['Situação', t(v.Situacao)],
+        ['Chassi', t(v.Chassi)], ['Renavam', t(v.Renavam)],
+        ['Município / UF', t(v.MunicipioUf)], ['Remarcação do chassi', t(v.RemarcacaoChassi)],
+        ['Procedência', t(v.Procedencia)], ['Última atualização', t(v.UltimaAtualizacao)],
+      ]);
+      doc.moveDown(0.4);
+      pdfBar(doc, 'VEÍCULO');
+      pdfFieldGrid(doc, [
+        ['Marca / Modelo', t(v.MarcaModelo)], ['Cor', t(v.Cor)],
+        ['Espécie', t(v.Especie)], ['Tipo', t(v.Tipo)],
+        ['Categoria', t(v.Categoria)], ['Carroceria', t(v.Carroceria)],
+        ['Combustível', t(v.Combustivel)], ['Potência', t(v.Potencia)],
+        ['Cilindrada', t(v.Cilindrada)], ['Número do motor', t(v.NumeroMotor)],
+        ['Ano de fabricação', t(v.AnoFabricacao)], ['Ano do modelo', t(v.AnoModelo)],
+        ['Lotação', t(v.Lotacao)], ['Eixos', t(v.Eixos)],
+        ['Emissão do CRV', t(v.dataEmissaoCrv || d.documentos?.data_emissao_crv)], ['Emissão do CRLV', t(v.dataEmissaoCRLV)],
+        ['Último licenciamento', t(v.anoUltimoLicenciamento)],
+      ]);
+      doc.moveDown(0.4);
+      pdfBar(doc, 'PROPRIETÁRIO');
+      pdfFieldGrid(doc, [
+        ['Nome', t(p.nome || v.NomeProprietario)], ['Documento', `${t(p.tipo_documento)} ${t(p.documento || v.CpfProprietario)}`.replace('Nada consta Nada consta', 'Nada consta')],
+        ['Tipo de proprietário', t(p.tipo_proprietario)], ['Proprietário indicado', t(p.proprietario_indicado)],
+      ]);
+      doc.moveDown(0.4);
+      pdfBar(doc, 'RESTRIÇÕES E INDICADORES');
+      pdfFieldGrid(doc, [
+        ['Resumo', t(d.resumo_restricoes)],
+        ['Restrições', restricoes.length ? restricoes.join(', ') : 'Nenhuma restrição'],
+        ['Multa Renainf', t(ind.multa_renainf)], ['Roubo / furto', t(ind.roubo_furto)],
+        ['Leilão', t(ind.leilao)], ['Comunicação de venda', t(ind.comunicacao_venda)],
+        ['Restrição RFB', t(ind.restricao_rfb)], ['Restrição tributária', t(ind.restricao_tributaria)],
+        ['Renajud', t(ind.renajud)], ['Alarme', t(ind.alarme)],
+        ['Pendência de emissão', t(ind.pendencia_emissao)],
+      ]);
+      doc.moveDown(0.4);
+      pdfBar(doc, 'DÉBITOS');
+      pdfFieldGrid(doc, [
+        ['Total', t(db.total)], ['IPVA', brl(det.ipva)], ['Multas', brl(det.multas)],
+        ['Licenciamento', brl(det.licenciamento)], ['DPVAT', brl(det.dpvat)],
+      ]);
+      doc.moveDown(0.4);
+      pdfReportFooter(doc, now);
+      doc.end();
+    } catch (e) { reject(e); }
+  });
+}
 // Placa Serpro Débitos (servico "placa_serpro_debitos", R$ 4,50, só WhatsApp — dono, 13/11/2026): o mesmo
 // registro mais o bloco "debitos" { ok, error, total, detalhamento { ipva, multas, licenciamento, dpvat },
 // resumo, veiculo, indicadores, restricoes }. Conferido: BBW2A33 (PR) vem com debitos.ok:false "UF PR:
@@ -13216,6 +13355,88 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       await notifyAdminNewQuery(user, service, price, { placa });
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="mcdespachadoria-bin-placa-${placa}.pdf"`);
+      return res.send(pdfBuf);
+    }
+
+    // ── Base Estadual V2 — Placa Fácil Pro (ver buildBaseEstadualV2PdfBuffer) ────────
+    // Fonte principal desde 04/12/2026 (dono). Fornecedor fora do ar (503) cai no
+    // base-estadual do portal, logo abaixo no fluxo genérico; recusa de verdade (422/400)
+    // volta ao cliente. Só cobra com o registro do veículo na mão.
+    if (serviceId === 'base-estadual') {
+      const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
+      if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
+        return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
+      const cons = await consultarServicoPlacaFacil('Base Estadual V2', placa, service.name,
+        j => !!(j.veiculo && (j.veiculo.Chassi || j.veiculo.Renavam || j.veiculo.Placa)), 'placa', PLACAFACIL_CODSEG_URL);
+      if (cons.erro && cons.status !== 503 && cons.status !== 502) return res.status(cons.status).json({ error: cons.erro });
+      if (!cons.erro) {
+        let pdfBuf;
+        try {
+          pdfBuf = await buildBaseEstadualV2PdfBuffer(service, placa, cons.json);
+        } catch (e) {
+          console.error(`[${serviceId}] erro ao gerar PDF (V2):`, e.message);
+          return res.status(500).json({ error: 'Erro ao gerar o PDF do relatório. Nada foi cobrado.' });
+        }
+        await debitarConsulta(userId, price);
+        const txRow = await pool.query(
+          `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
+          [userId, price, `Consulta: ${service.name} — ${placa}`]
+        );
+        const qRow = await pool.query(
+          `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, transaction_id, result_type)
+           VALUES ($1,$2,$3,$4,'success',$5,$6,'pdf') RETURNING id`,
+          [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
+        );
+        const token = crypto.randomBytes(32).toString('hex');
+        await pool.query(
+          `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
+          [qRow.rows[0].id, userId, token, pdfBuf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+        ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
+        await notifyAdminNewQuery(user, service, price, { placa });
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `attachment; filename="mcdespachadoria-base-estadual-${placa}.pdf"`);
+        return res.send(pdfBuf);
+      }
+      console.warn(`[base-estadual] Placa Fácil fora (HTTP ${cons.status}); usando o portal.`);
+    }
+
+    // ── Endereço Proprietário base RENAVAM — Placa Fácil Pro (ver ENDERECO_PROP_SERVICE_ID) ──
+    // PDF montado do JSON; só cobra com proprietário ou endereço na mão.
+    if (serviceId === ENDERECO_PROP_SERVICE_ID) {
+      const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
+      if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
+        return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
+
+      const cons = await consultarServicoPlacaFacil('Endereco Proprietario-base renavam', placa, service.name,
+        j => !!(String(j.proprietario?.nome || '').trim() || String(j.endereco?.logradouro || '').trim()), 'placa', PLACAFACIL_CODSEG_URL);
+      if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
+      let pdfBuf;
+      try {
+        pdfBuf = await buildEnderecoProprietarioPdfBuffer(service, placa, cons.json);
+      } catch (e) {
+        console.error(`[${serviceId}] erro ao gerar PDF:`, e.message);
+        return res.status(500).json({ error: 'Erro ao gerar o PDF do relatório. Nada foi cobrado.' });
+      }
+
+      await debitarConsulta(userId, price);
+      const txRow = await pool.query(
+        `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
+        [userId, price, `Consulta: ${service.name} — ${placa}`]
+      );
+      const qRow = await pool.query(
+        `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, transaction_id, result_type)
+         VALUES ($1,$2,$3,$4,'success',$5,$6,'pdf') RETURNING id`,
+        [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
+      );
+      const token = crypto.randomBytes(32).toString('hex');
+      await pool.query(
+        `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
+        [qRow.rows[0].id, userId, token, pdfBuf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+      ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
+
+      await notifyAdminNewQuery(user, service, price, { placa });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="mcdespachadoria-endereco-proprietario-${placa}.pdf"`);
       return res.send(pdfBuf);
     }
 
