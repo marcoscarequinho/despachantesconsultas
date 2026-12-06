@@ -24914,7 +24914,9 @@ const BROADCAST_GROUP_PORTAL = 'PORTAL⚔️DESPACHANTES';
 const BROADCAST_GROUP_SERVICOS = 'SERVIÇOS, OFERTAS E AMIGOS';
 const BROADCAST_GRUPOS_PRIORIDADE = [BROADCAST_GROUP_SERVICOS, BROADCAST_GROUP_PORTAL];
 // Fora de todas as programações de disparo (a comparação ignora acento e maiúscula).
-const BROADCAST_GRUPOS_EXCLUIDOS = ['EMISSÕES Marcos Américo', 'CONFRATERNIZAÇÃO DOS DESPACHANTES 2026'];
+// "CONFRATERNIZAÇÃO DOS DESPACHANTES" (sem ano, 06/12/2026: um grupo com esse nome
+// recebeu a campanha) cobre também os de 2025 e 2026, que começam igual.
+const BROADCAST_GRUPOS_EXCLUIDOS = ['EMISSÕES Marcos Américo', 'CONFRATERNIZAÇÃO DOS DESPACHANTES'];
 
 // Nome de grupo no WhatsApp costuma ter emoji/sufixo extra
 // (ex.: "PORTAL⚔️DESPACHANTES🇧🇷📌"), por isso startsWith e nao igualdade.
