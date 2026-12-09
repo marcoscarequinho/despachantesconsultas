@@ -186,6 +186,17 @@ async function carregar() {
       $('consultas-padrao').classList.add('hidden');
       renderConsultas();
     }
+    if (d.aguardandoDominio) {
+      // Parceiro novo ainda sem domínio ativo: só o login, sem cadastro nem preços.
+      for (const id of ['texto', 'whatsapp', 'consultas-box', 'consultas-padrao', 'aba-criar', 'painel-criar']) $(id).classList.add('hidden');
+      $('texto').parentElement.classList.add('hidden');
+      $('titulo').textContent = 'Página em configuração';
+      $('subtitulo').textContent = 'Esta página será aberta ao público assim que o domínio próprio do parceiro estiver ativo.';
+      semCadastro = true;
+      $('painel-entrar').classList.remove('hidden');
+      $('aba-entrar').classList.add('bg-white', 'shadow-sm', 'cor-txt');
+      $('aba-criar').parentElement.classList.replace('grid-cols-2', 'grid-cols-1');
+    }
     $('carregando').classList.add('hidden');
     $('pagina').classList.remove('hidden');
   } catch {
@@ -228,7 +239,9 @@ function renderConsultas() {
 const params = new URLSearchParams(location.search);
 // Só volta para página do próprio site (evita redirecionar para fora).
 const voltar = /^\/painel(\/|$|\?)/.test(params.get('voltar') || '') ? params.get('voltar') : null;
+let semCadastro = false;
 function mostrarAba(aba) {
+  if (semCadastro) aba = 'entrar';
   const entrarAtiva = aba === 'entrar';
   $('painel-entrar').classList.toggle('hidden', !entrarAtiva);
   $('painel-criar').classList.toggle('hidden', entrarAtiva);

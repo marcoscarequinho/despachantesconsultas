@@ -4278,10 +4278,13 @@ async function dadosPaginaParceiro(rv) {
   const v = new Date(rv.pagina_atualizada_em || 0).getTime();
   const tab = await tabelaParceiro(rv.id);
   // As só do WhatsApp entram com o selo "pelo WhatsApp" (whats) — dono, 13/11/2026.
-  const consultas = servicosRevendaveis().filter(s => tab.vendaDe(s) != null && !tab.ocultas.has(s.id))
+  // Parceiro novo sem domínio ativo: a página só serve para ele entrar no
+  // painel — não mostra consultas nem preços e não aceita cadastro.
+  const aguardandoDominio = !!(rv.exige_dominio && !rv.dominio_ativo);
+  const consultas = aguardandoDominio ? [] : servicosRevendaveis().filter(s => tab.vendaDe(s) != null && !tab.ocultas.has(s.id))
     .map(s => ({ name: s.name, group: s.group, icon: s.icon, preco: tab.vendaDe(s), whats: !!s.soWhats }));
   return {
-    nome: rv.name, slug: rv.slug, pagina: rv.pagina || {}, consultas,
+    nome: rv.name, slug: rv.slug, pagina: rv.pagina || {}, consultas, aguardandoDominio,
     logo: rv.tem_logo ? `/api/public/revendedor/${rv.slug}/imagem/logo?v=${v}` : null,
     banner: rv.tem_banner ? `/api/public/revendedor/${rv.slug}/imagem/banner?v=${v}` : null,
   };
