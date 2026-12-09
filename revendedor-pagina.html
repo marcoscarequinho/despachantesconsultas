@@ -188,10 +188,15 @@ async function carregar() {
     }
     if (d.aguardandoDominio) {
       // Parceiro novo ainda sem domínio ativo: só o login, sem cadastro nem preços.
-      for (const id of ['texto', 'whatsapp', 'consultas-box', 'consultas-padrao', 'aba-criar', 'painel-criar']) $(id).classList.add('hidden');
-      $('texto').parentElement.classList.add('hidden');
-      $('titulo').textContent = 'Página em configuração';
-      $('subtitulo').textContent = 'Esta página será aberta ao público assim que o domínio próprio do parceiro estiver ativo.';
+      for (const id of ['whatsapp', 'consultas-box', 'consultas-padrao', 'aba-criar', 'painel-criar']) $(id).classList.add('hidden');
+      $('titulo').textContent = 'Configure o seu domínio próprio';
+      $('subtitulo').textContent = 'Este é o seu link de configuração: entre com o seu e-mail e senha para informar o domínio.';
+      $('texto').textContent = '1) Pesquise no registro.br o nome .com.br que você quer e veja se está disponível (não registre). ' +
+        '2) Entre ao lado, abra "Domínio Próprio", informe até 5 opções e pague a anuidade de R$ 200,00 (domínio + taxa de administração, 12 meses). ' +
+        '3) Em até 48 horas o seu domínio fica ativo e a sua página de consultas passa a abrir nele.';
+      $('texto').classList.remove('texto-livre');
+      semCadastro = true;
+      destinoParceiro = '/painel/revendedor#dominio';
       semCadastro = true;
       $('painel-entrar').classList.remove('hidden');
       $('aba-entrar').classList.add('bg-white', 'shadow-sm', 'cor-txt');
@@ -255,9 +260,10 @@ function mostrarAba(aba) {
   }
   if (window.innerWidth < 1024) $('caixa-conta').scrollIntoView({ behavior: 'smooth' });
 }
+let destinoParceiro = '/painel/revendedor';
 function destinoDepoisDoLogin(role) {
   if (voltar && (role === 'reseller') === voltar.startsWith('/painel/revendedor')) return voltar;
-  return role === 'reseller' ? '/painel/revendedor' : '/painel/usuario';
+  return role === 'reseller' ? destinoParceiro : '/painel/usuario';
 }
 let captchaToken = '';
 async function carregarCaptcha() {

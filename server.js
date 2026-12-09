@@ -4682,11 +4682,12 @@ app.post('/api/admin/revendedores/:id/liberar-dominio', requireAuth, requireSupe
     let whatsapp = false;
     if (liberar && u.rows[0].phone) {
       const base = WEBHOOK_BASE_URL || 'https://www.despachantesconsultas.com.br';
+      const slugRv = (await pool.query('SELECT slug FROM revendedores WHERE user_id=$1', [req.params.id])).rows[0]?.slug;
       whatsapp = !!(await sendWhatsApp(u.rows[0].phone,
         `🔗 *Seu domínio próprio já pode ser pedido!*\n\nSua conta de parceiro está configurada. Agora:\n` +
         `1. Pesquise no registro.br (https://registro.br) o nome que você quer, terminado em .com.br — *só veja se está disponível, não registre*.\n` +
-        `2. Acesse o link abaixo, entre em "Domínio Próprio", informe até ${DOMINIO_PROPRIO_MAX_OPCOES} opções disponíveis e pague a anuidade de ${fmtMoneyBRL(DOMINIO_PROPRIO_VALOR)} (domínio + taxa de administração do serviço, por 12 meses).\n\n` +
-        `${base}/painel/revendedor\n\nDepois do pagamento, o seu domínio fica ativo em até ${DOMINIO_PROPRIO_PRAZO_HORAS} horas.`,
+        `2. Acesse o seu link de configuração abaixo, entre com seu e-mail e senha, abra "Domínio Próprio", informe até ${DOMINIO_PROPRIO_MAX_OPCOES} opções disponíveis e pague a anuidade de ${fmtMoneyBRL(DOMINIO_PROPRIO_VALOR)} (domínio + taxa de administração do serviço, por 12 meses).\n\n` +
+        `${slugRv ? `${base}/r/${slugRv}` : `${base}/painel/revendedor`}\n\nDepois do pagamento, o seu domínio fica ativo em até ${DOMINIO_PROPRIO_PRAZO_HORAS} horas.`,
         { marca: false }
       ).catch(() => false));
     }
