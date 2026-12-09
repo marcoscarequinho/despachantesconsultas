@@ -38,7 +38,9 @@
             <strong>preço que o cliente dele paga</strong> (nunca abaixo do custo). O ganho dele é a diferença entre esse preço e o
             custo, enviado <strong>na hora</strong> por PIX para a chave cadastrada. O custo é o preço do site — ou o
             <strong>desconto</strong> que você der a ele em cada consulta (📊 → Consultas e custos). Domínio próprio: anuidade de
-            R$ 200,00 (domínio + taxa de administração do serviço) paga pelo parceiro; você configura e marca como ativo aqui.
+            R$ 200,00 por ano (domínio + taxa de administração do serviço) paga pelo parceiro. <strong>Parceiro novo só é aceito com domínio próprio</strong>:
+            cadastre, configure a conta e libere o link do domínio no 📊 dele — ele confere a disponibilidade no registro.br, informa as opções e paga;
+            depois você registra, configura o DNS e marca como ativo. Os parceiros anteriores seguem sem exigência.
           </p>
         </div>
         <button onclick="rvAbrirCadastro()" class="btn-primary whitespace-nowrap">➕ Novo parceiro</button>
@@ -386,8 +388,21 @@
     const opcoes = dom && dom.opcoes && dom.opcoes.length
       ? `<ol class="list-decimal pl-5 font-mono text-xs text-gray-700">${dom.opcoes.map(o => `<li>${esc(o)}</li>`).join('')}</ol>` : '<span class="text-xs text-gray-400">nenhuma opção enviada</span>';
     const dataInput = dom && dom.valido_ate ? new Date(dom.valido_ate).toISOString().slice(0, 10) : '';
+    // Parceiro novo exige domínio próprio: o admin configura a conta e libera o
+    // "link ativo" — só então o painel dele aceita as opções e o PIX.
+    const liberacao = rv.exige_dominio ? `
+        <div class="rounded-lg border ${rv.dominio_liberado_em ? 'border-green-200 bg-green-50' : 'border-amber-200 bg-amber-50'} px-3 py-2 text-sm flex flex-wrap items-center justify-between gap-2">
+          <div>${rv.dominio_liberado_em
+            ? `✅ Link do domínio <strong>liberado</strong> em ${fmtDate(rv.dominio_liberado_em)}.`
+            : '⏳ <strong>Domínio obrigatório</strong> — o parceiro só consegue informar o domínio depois que você liberar o link.'}</div>
+          <div class="flex gap-2">
+            <button type="button" onclick="rvLiberarDominio(${rv.id}, true)" class="action-btn bg-green-600 text-white hover:bg-green-700">${rv.dominio_liberado_em ? '📤 Reenviar link' : '🔗 Liberar link e avisar no WhatsApp'}</button>
+            ${rv.dominio_liberado_em ? `<button type="button" onclick="rvLiberarDominio(${rv.id}, false)" class="action-btn bg-gray-100 text-gray-700 hover:bg-gray-200">Fechar link</button>` : ''}
+          </div>
+        </div>` : '<div class="text-xs text-gray-500">Parceiro anterior à regra do domínio obrigatório: o domínio próprio é opcional para ele.</div>';
     return `
       <div class="border border-gray-200 rounded-lg p-4 space-y-3">
+        ${liberacao}
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h4 class="font-semibold text-gray-800">🔗 Domínio próprio ${st ? DOMINIO_STATUS[st] || esc(st) : '<span class="text-xs text-gray-400 font-normal">não pediu</span>'} ${dom && dom.vencido ? '<span class="badge-red">anuidade vencida</span>' : ''}</h4>
           <div class="text-xs text-gray-500">
@@ -614,6 +629,14 @@
     };
     if ((status === 'CONFIGURANDO' || status === 'ATIVO') && !anuidadePaga(dominioAtual)) { abrirPixAdmin(id, dados); return; }
     await gravarDominio(id, dados);
+  };
+
+  window.rvLiberarDominio = async function (id, liberar) {
+    if (liberar && !confirm('Liberar o link do domínio? O parceiro recebe o aviso no WhatsApp e passa a poder informar os domínios (já conferidos no registro.br) e pagar a anuidade de R$ 200,00.')) return;
+    const d = await acao(`/api/admin/revendedores/${id}/liberar-dominio`, { method: 'POST', body: JSON.stringify({ liberar }) });
+    if (!d) return;
+    toast(!liberar ? 'Link do domínio fechado.' : d.whatsapp ? 'Link liberado e enviado no WhatsApp.' : 'Link liberado (o WhatsApp não foi enviado — avise o parceiro).');
+    recarregar(id);
   };
 
   async function gravarDominio(id, dados) {

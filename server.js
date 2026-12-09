@@ -2991,6 +2991,14 @@ async function initDB() {
       updated_at  TIMESTAMPTZ DEFAULT NOW()
     );
   `);
+  // Parceiro só com domínio próprio (09/12/2026, dono): quem é cadastrado a
+  // partir de agora nasce com exige_dominio=true — a página dele só recebe
+  // cadastro de cliente com o domínio ATIVO. Os parceiros que já existiam
+  // ficam como estão (o DEFAULT false vale para eles). dominio_liberado_em é o
+  // "link ativo": o admin libera depois de configurar a conta, e só então o
+  // parceiro consegue informar os domínios e pagar a anuidade.
+  await pool.query(`ALTER TABLE revendedores ADD COLUMN IF NOT EXISTS exige_dominio BOOLEAN NOT NULL DEFAULT false`);
+  await pool.query(`ALTER TABLE revendedores ADD COLUMN IF NOT EXISTS dominio_liberado_em TIMESTAMPTZ`);
   await pool.query(`ALTER TABLE parceiro_dominios ADD COLUMN IF NOT EXISTS valido_ate TIMESTAMPTZ`);
   await pool.query(`ALTER TABLE parceiro_dominios ADD COLUMN IF NOT EXISTS aviso_vencimento_em TIMESTAMPTZ`);
   // A adesão acabou com a Parceria: quem ainda esperava a liberação entra, e
@@ -3913,10 +3921,20 @@ function dominioParaTela(d) {
   };
 }
 
+// Parceiro novo (exige_dominio) só informa domínio depois que o admin libera o
+// link. Parceiro antigo (exige_dominio=false) segue como era: opcional e livre.
+async function situacaoExigenciaDominio(parceiroId) {
+  const r = await pool.query('SELECT exige_dominio, dominio_liberado_em FROM revendedores WHERE user_id=$1', [parceiroId]);
+  const rv = r.rows[0] || {};
+  return { obrigatorio: !!rv.exige_dominio, liberado: !rv.exige_dominio || !!rv.dominio_liberado_em };
+}
+
 app.get('/api/reseller/dominio', requireAuth, requireReseller, async (req, res) => {
   try {
     const r = await pool.query('SELECT * FROM parceiro_dominios WHERE parceiro_id=$1', [req.user.id]);
+    const ex = await situacaoExigenciaDominio(req.user.id);
     res.json({
+      obrigatorio: ex.obrigatorio, liberado: ex.liberado,
       dominio: dominioParaTela(r.rows[0]), podeRenovar: situacaoDominio(r.rows[0]).podeRenovar,
       valor: DOMINIO_PROPRIO_VALOR, meses: DOMINIO_PROPRIO_MESES,
       prazoHoras: DOMINIO_PROPRIO_PRAZO_HORAS, maxOpcoes: DOMINIO_PROPRIO_MAX_OPCOES,
@@ -3988,6 +4006,9 @@ app.post('/api/reseller/dominio/pix', requireAuth, requireReseller, bloquearApiP
       if (!situacaoDominio(atual).podeRenovar)
         return res.status(400).json({ error: `A renovação abre ${DOMINIO_RENOVAR_DIAS_ANTES} dias antes do vencimento (${new Date(atual.valido_ate).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}).` });
     } else {
+      const ex = await situacaoExigenciaDominio(req.user.id);
+      if (!ex.liberado)
+        return res.status(403).json({ error: 'A MC Despachadoria ainda está configurando a sua conta. Você receberá o aviso no WhatsApp quando o link do domínio for liberado.' });
       if (ocupado)
         return res.status(409).json({ error: atual.status === 'ATIVO' ? 'Seu domínio próprio já está ativo.' : 'O pagamento já foi recebido e o seu domínio está em configuração.' });
       const brutas = Array.isArray(req.body?.opcoes) ? req.body.opcoes : String(req.body?.opcoes || '').split(/[\n,;]+/);
@@ -4219,7 +4240,9 @@ app.delete('/api/admin/revendedores/:id/pagina/imagem/:tipo', requireAuth, requi
 
 async function revendedorPorSlug(slug) {
   const r = await pool.query(
-    `SELECT u.id, u.name, rv.slug, rv.pagina, rv.pagina_atualizada_em,
+    `SELECT u.id, u.name, rv.slug, rv.pagina, rv.pagina_atualizada_em, rv.exige_dominio,
+            EXISTS (SELECT 1 FROM parceiro_dominios d WHERE d.parceiro_id=u.id AND d.status='ATIVO'
+                      AND (d.valido_ate IS NULL OR d.valido_ate + (${DOMINIO_CARENCIA_DIAS} || ' days')::interval > NOW())) AS dominio_ativo,
             rv.logo_mime IS NOT NULL AS tem_logo, rv.banner_mime IS NOT NULL AS tem_banner
        FROM revendedores rv JOIN users u ON u.id=rv.user_id
       WHERE rv.slug=$1 AND u.role='reseller' AND u.active=true`,
@@ -4291,6 +4314,9 @@ app.get('/api/parceiros-lista', requireAuth, async (req, res) => {
                   AND (d.valido_ate IS NULL OR d.valido_ate + ($1 || ' days')::interval > NOW())) AS dominio
          FROM users p JOIN revendedores rv ON rv.user_id = p.id
         WHERE p.role='reseller' AND p.active=true AND rv.slug IS NOT NULL
+          AND (NOT rv.exige_dominio OR EXISTS (
+                SELECT 1 FROM parceiro_dominios d WHERE d.parceiro_id = p.id AND d.status='ATIVO' AND d.dominio IS NOT NULL
+                   AND (d.valido_ate IS NULL OR d.valido_ate + ($1 || ' days')::interval > NOW())))
         ORDER BY p.name`, [String(DOMINIO_CARENCIA_DIAS)]
     );
     res.json({ parceiros: r.rows.map(x => ({
@@ -4343,6 +4369,9 @@ app.post('/api/public/revendedor/:slug/cadastro', async (req, res) => {
   try {
     const rv = await revendedorPorSlug(req.params.slug);
     if (!rv) return res.status(404).json({ error: 'Página não encontrada.' });
+    // Parceiro novo só recebe cliente com o domínio próprio ativo (09/12/2026).
+    if (rv.exige_dominio && !rv.dominio_ativo)
+      return res.status(403).json({ error: 'Esta página ainda não está aberta para novos cadastros. Fale com o seu consultor.' });
     const r = await criarUsuarioDoRevendedor(rv.id, req.body, { ip: getClientIP(req) });
     if (r.status !== 200) return res.status(r.status).json(r.body);
     const u = r.body.client;
@@ -4399,7 +4428,7 @@ function dadosRevendedorBody(body) {
 
 const SQL_RESUMO_REVENDEDOR = `
   SELECT u.id, u.name, u.email, u.phone, u.cpf_cnpj, u.active, u.created_at,
-         rv.pix_tipo, rv.pix_chave, rv.observacao, rv.slug,
+         rv.pix_tipo, rv.pix_chave, rv.observacao, rv.slug, rv.exige_dominio, rv.dominio_liberado_em,
          d.status AS dominio_status, d.dominio, d.opcoes AS dominio_opcoes, d.prazo_ate AS dominio_prazo, d.valido_ate AS dominio_valido_ate,
          (SELECT COUNT(*) FROM parceiro_consultas pc WHERE pc.parceiro_id=u.id) AS consultas_na_pagina,
          (SELECT COUNT(*) FROM user_service_prices sp WHERE sp.user_id=u.id) AS descontos,
@@ -4472,8 +4501,8 @@ app.post('/api/admin/revendedores', requireAuth, requireSuperAdmin, async (req, 
       [name.trim(), doc, mail, String(phone).trim(), hash, generateAffiliateCode(name)]
     );
     await client.query(
-      `INSERT INTO revendedores (user_id, pix_tipo, pix_chave, observacao, slug)
-       VALUES ($1,$2,$3,$4,$5)`,
+      `INSERT INTO revendedores (user_id, pix_tipo, pix_chave, observacao, slug, exige_dominio)
+       VALUES ($1,$2,$3,$4,$5,true)`,
       [u.rows[0].id, dados.pix_tipo, dados.pix_chave, dados.observacao, slugRevendedor(name, u.rows[0].id)]
     );
     await client.query('COMMIT');
@@ -4494,8 +4523,8 @@ app.put('/api/admin/revendedores/:id', requireAuth, requireSuperAdmin, async (re
     const u = await pool.query(`SELECT id, name FROM users WHERE id=$1 AND role='reseller'`, [req.params.id]);
     if (!u.rows.length) return res.status(404).json({ error: 'Parceiro não encontrado.' });
     await pool.query(
-      `INSERT INTO revendedores (user_id, pix_tipo, pix_chave, observacao, slug)
-       VALUES ($1,$2,$3,$4,$5)
+      `INSERT INTO revendedores (user_id, pix_tipo, pix_chave, observacao, slug, exige_dominio)
+       VALUES ($1,$2,$3,$4,$5,true)
        ON CONFLICT (user_id) DO UPDATE SET pix_tipo=EXCLUDED.pix_tipo, pix_chave=EXCLUDED.pix_chave,
          observacao=EXCLUDED.observacao, slug=COALESCE(revendedores.slug, EXCLUDED.slug), updated_at=NOW()`,
       [req.params.id, dados.pix_tipo, dados.pix_chave, dados.observacao, slugRevendedor(u.rows[0].name, req.params.id)]
@@ -4634,6 +4663,36 @@ async function adicionarDominioVercel(dominio) {
   }
   return { ok: true, pendente };
 }
+
+// "Link ativo" do domínio (09/12/2026, dono): depois de configurar o parceiro,
+// o admin libera — o painel dele passa a aceitar as opções de domínio (já
+// conferidas no registro.br por ele) e o PIX da anuidade, e o WhatsApp leva o
+// link. liberar:false fecha de novo. Só faz sentido para quem exige domínio.
+app.post('/api/admin/revendedores/:id/liberar-dominio', requireAuth, requireSuperAdmin, async (req, res) => {
+  try {
+    const liberar = req.body?.liberar !== false;
+    const u = await pool.query(
+      `SELECT u.id, u.name, u.phone, rv.exige_dominio FROM users u JOIN revendedores rv ON rv.user_id=u.id
+        WHERE u.id=$1 AND u.role='reseller'`, [req.params.id]);
+    if (!u.rows.length) return res.status(404).json({ error: 'Parceiro não encontrado.' });
+    await pool.query('UPDATE revendedores SET dominio_liberado_em=$2, updated_at=NOW() WHERE user_id=$1', [req.params.id, liberar ? new Date() : null]);
+    let whatsapp = false;
+    if (liberar && u.rows[0].phone) {
+      const base = WEBHOOK_BASE_URL || 'https://www.despachantesconsultas.com.br';
+      whatsapp = !!(await sendWhatsApp(u.rows[0].phone,
+        `🔗 *Seu domínio próprio já pode ser pedido!*\n\nSua conta de parceiro está configurada. Agora:\n` +
+        `1. Pesquise no registro.br (https://registro.br) o nome que você quer, terminado em .com.br — *só veja se está disponível, não registre*.\n` +
+        `2. Acesse o link abaixo, entre em "Domínio Próprio", informe até ${DOMINIO_PROPRIO_MAX_OPCOES} opções disponíveis e pague a anuidade de ${fmtMoneyBRL(DOMINIO_PROPRIO_VALOR)} (domínio + taxa de administração do serviço, por 12 meses).\n\n` +
+        `${base}/painel/revendedor\n\nDepois do pagamento, o seu domínio fica ativo em até ${DOMINIO_PROPRIO_PRAZO_HORAS} horas.`,
+        { marca: false }
+      ).catch(() => false));
+    }
+    res.json({ success: true, liberado: liberar, whatsapp });
+  } catch (err) {
+    console.error('Erro ao liberar o domínio do parceiro:', err.message);
+    res.status(500).json({ error: 'Erro interno.' });
+  }
+});
 
 // Domínio próprio pelo admin: informar o domínio configurado e ativar, voltar
 // para configuração, cancelar, ou liberar sem PIX (pago por fora → CONFIGURANDO).

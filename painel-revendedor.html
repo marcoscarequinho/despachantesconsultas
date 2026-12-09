@@ -504,11 +504,22 @@
     <section id="section-dominio" class="dash-section hidden space-y-5 max-w-3xl">
       <div>
         <h2 class="text-xl font-bold text-gray-800">Domínio Próprio</h2>
-        <p class="text-sm text-gray-500">
+        <p id="dom-intro-opcional" class="text-sm text-gray-500">
           Use um endereço seu (ex.: <span class="font-mono">suaempresa.com.br</span>) para a sua página de parceiro.
           A MC Despachadoria cuida de toda a configuração (domínio, DNS) e o seu domínio fica ativo em até <strong>48 horas</strong>
           depois do pagamento.
         </p>
+        <p id="dom-intro-obrigatorio" class="hidden text-sm text-gray-500">
+          Para ser parceiro, a sua página funciona <strong>no seu próprio endereço</strong> (ex.: <span class="font-mono">suaempresa.com.br</span>).
+          Você escolhe o nome; a MC Despachadoria cuida de toda a configuração (registro, DNS, HTTPS) e o seu domínio fica ativo em até
+          <strong>48 horas</strong> depois do pagamento. Os clientes só podem se cadastrar pela sua página com o domínio ativo.
+        </p>
+      </div>
+      <div id="dom-aguarda" class="hidden card bg-amber-50 border border-amber-200 text-sm text-amber-900">
+        <div class="font-semibold">⏳ Estamos configurando a sua conta de parceiro</div>
+        <p class="mt-1">Assim que terminarmos, você recebe um aviso no WhatsApp e este formulário é liberado: você informa o domínio que
+          quer (já conferido no <a href="https://registro.br/" target="_blank" rel="noopener" class="font-semibold text-blue-700 underline">registro.br</a>)
+          e paga a anuidade. Enquanto isso, já pode pesquisar nomes disponíveis por lá — <strong>sem registrar</strong>.</p>
       </div>
       <div class="card bg-blue-50 border border-blue-200 text-sm text-blue-900">
         <div class="font-semibold">💳 Anuidade: <span id="dom-valor">R$ 200,00</span> a cada 12 meses</div>
@@ -517,7 +528,7 @@
       </div>
       <div id="dom-status" class="hidden card"></div>
       <div id="dom-form" class="card space-y-4">
-        <label class="flex items-start gap-2 text-sm font-semibold text-gray-700">
+        <label id="dom-quero-label" class="flex items-start gap-2 text-sm font-semibold text-gray-700">
           <input id="dom-quero" type="checkbox" class="mt-0.5" onchange="toggleDominioForm()">
           <span>Quero usar domínio próprio na minha página</span>
         </label>
@@ -716,7 +727,7 @@
       <div class="rounded-xl border-2 border-purple-100 bg-purple-50 p-4">
         <div class="flex items-center gap-3 mb-2">
           <span class="w-9 h-9 flex-shrink-0 rounded-full bg-purple-600 text-white font-bold flex items-center justify-center">3</span>
-          <h4 class="font-bold text-gray-800 text-base">🔗 Domínio próprio <span class="text-xs font-semibold text-purple-700">(opcional)</span></h4>
+          <h4 class="font-bold text-gray-800 text-base">🔗 Domínio próprio <span id="tutorial-dom-tag" class="text-xs font-semibold text-purple-700">(opcional)</span></h4>
         </div>
         <p>O site fica com o <strong>seu endereço</strong> (ex.: <em>suaempresa.com.br</em>) e <strong>sem nenhum vestígio</strong> de ligação com outra plataforma.</p>
         <p class="mt-2">💰 <strong>R$ 200,00 por ano</strong> — já inclui o domínio, a hospedagem, a configuração das DNS e a administração do serviço.</p>
@@ -1094,6 +1105,8 @@ function fecharComissao() {
   document.getElementById('modal-comissao').classList.add('hidden');
 }
 function abrirTutorial() {
+  const tag = document.getElementById('tutorial-dom-tag');
+  if (dominioInfo && dominioInfo.obrigatorio) { tag.textContent = '(obrigatório)'; tag.className = 'text-xs font-semibold text-red-700'; }
   document.getElementById('tutorial-link').textContent = linkMinhaPagina() || 'Página ainda sem endereço — fale com o suporte.';
   document.getElementById('modal-tutorial').classList.remove('hidden');
 }
@@ -1319,7 +1332,15 @@ function renderDominio() {
   st.innerHTML = html;
   st.classList.toggle('hidden', !html);
   const ocupado = dom && (dom.status === 'ATIVO' || dom.status === 'CONFIGURANDO');
-  form.classList.toggle('hidden', !!ocupado);
+  // Parceiro novo: domínio obrigatório. Antes de a MC liberar o link, só o aviso;
+  // depois, o formulário aparece direto (sem o "Quero usar domínio próprio").
+  const aviso = document.getElementById('dom-aguarda');
+  aviso.classList.toggle('hidden', !(d.obrigatorio && !d.liberado && !ocupado));
+  document.getElementById('dom-quero-label').classList.toggle('hidden', !!d.obrigatorio);
+  document.getElementById('dom-intro-opcional').classList.toggle('hidden', !!d.obrigatorio);
+  document.getElementById('dom-intro-obrigatorio').classList.toggle('hidden', !d.obrigatorio);
+  if (d.obrigatorio && d.liberado) { document.getElementById('dom-quero').checked = true; toggleDominioForm(); }
+  form.classList.toggle('hidden', !!ocupado || (!!d.obrigatorio && !d.liberado));
   if (dom && dom.status === 'AGUARDANDO_PAGAMENTO' && !document.getElementById('dom-opcoes').value) {
     document.getElementById('dom-opcoes').value = (dom.opcoes || []).join('\n');
     document.getElementById('dom-quero').checked = true;
