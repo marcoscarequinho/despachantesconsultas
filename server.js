@@ -3234,7 +3234,7 @@ async function paginaEntradaParceiro(req) {
 // o site parece dele, com domínio próprio ou não (pedido do dono, 25/10/2026).
 async function marcaParceiroDoUsuario(userId) {
   const r = await pool.query(
-    `SELECT p.id, p.name, rv.slug, rv.pagina, rv.pagina_atualizada_em, rv.logo_mime IS NOT NULL AS tem_logo,
+    `SELECT p.id, p.name, rv.slug, rv.pagina, rv.pagina_atualizada_em, rv.exige_dominio, rv.logo_mime IS NOT NULL AS tem_logo,
             (SELECT d.dominio FROM parceiro_dominios d
               WHERE d.parceiro_id = p.id AND d.status='ATIVO' AND d.dominio IS NOT NULL
                 AND (d.valido_ate IS NULL OR d.valido_ate + ($2 || ' days')::interval > NOW())) AS dominio
@@ -3251,7 +3251,7 @@ async function marcaParceiroDoUsuario(userId) {
   const v = new Date(m.pagina_atualizada_em || 0).getTime();
   return {
     nome: m.name, slug: m.slug, dominio: m.dominio || null,
-    url: m.dominio ? `https://${m.dominio}/` : `/r/${m.slug}`,
+    url: m.dominio ? `https://${m.dominio}/` : (m.exige_dominio ? '/entrar' : `/r/${m.slug}`),
     cor: /^#[0-9a-fA-F]{6}$/.test(pg.cor || '') ? pg.cor : null,
     whatsapp: pg.whatsapp || null,
     logo: m.tem_logo ? `/api/public/revendedor/${m.slug}/imagem/logo?v=${v}` : null,
@@ -4245,7 +4245,11 @@ async function revendedorPorSlug(slug) {
                       AND (d.valido_ate IS NULL OR d.valido_ate + (${DOMINIO_CARENCIA_DIAS} || ' days')::interval > NOW())) AS dominio_ativo,
             rv.logo_mime IS NOT NULL AS tem_logo, rv.banner_mime IS NOT NULL AS tem_banner
        FROM revendedores rv JOIN users u ON u.id=rv.user_id
-      WHERE rv.slug=$1 AND u.role='reseller' AND u.active=true`,
+      WHERE rv.slug=$1 AND u.role='reseller' AND u.active=true
+        -- Parceiro novo não tem página no nosso domínio (/r/<slug>): a página dele só
+        -- existe no domínio próprio, para estimular a adesão (dono, 09/12/2026).
+        AND (NOT rv.exige_dominio OR EXISTS (SELECT 1 FROM parceiro_dominios d WHERE d.parceiro_id=u.id AND d.status='ATIVO'
+                      AND (d.valido_ate IS NULL OR d.valido_ate + (${DOMINIO_CARENCIA_DIAS} || ' days')::interval > NOW())))`,
     [String(slug || '').toLowerCase().slice(0, 60)]
   );
   return r.rows[0] || null;
@@ -4681,13 +4685,11 @@ app.post('/api/admin/revendedores/:id/liberar-dominio', requireAuth, requireSupe
     await pool.query('UPDATE revendedores SET dominio_liberado_em=$2, updated_at=NOW() WHERE user_id=$1', [req.params.id, liberar ? new Date() : null]);
     let whatsapp = false;
     if (liberar && u.rows[0].phone) {
-      const base = WEBHOOK_BASE_URL || 'https://www.despachantesconsultas.com.br';
-      const slugRv = (await pool.query('SELECT slug FROM revendedores WHERE user_id=$1', [req.params.id])).rows[0]?.slug;
-      whatsapp = !!(await sendWhatsApp(u.rows[0].phone,
+      const base = WEBHOOK_BASE_URL || 'https://www.despachantesconsultas.com.br';      whatsapp = !!(await sendWhatsApp(u.rows[0].phone,
         `🔗 *Seu domínio próprio já pode ser pedido!*\n\nSua conta de parceiro está configurada. Agora:\n` +
         `1. Pesquise no registro.br (https://registro.br) o nome que você quer, terminado em .com.br — *só veja se está disponível, não registre*.\n` +
-        `2. Acesse o seu link de configuração abaixo, entre com seu e-mail e senha, abra "Domínio Próprio", informe até ${DOMINIO_PROPRIO_MAX_OPCOES} opções disponíveis e pague a anuidade de ${fmtMoneyBRL(DOMINIO_PROPRIO_VALOR)} (domínio + taxa de administração do serviço, por 12 meses).\n\n` +
-        `${slugRv ? `${base}/r/${slugRv}` : `${base}/painel/revendedor`}\n\nDepois do pagamento, o seu domínio fica ativo em até ${DOMINIO_PROPRIO_PRAZO_HORAS} horas.`,
+        `2. Acesse o link abaixo, entre com seu e-mail e senha, abra "Domínio Próprio" no menu, informe até ${DOMINIO_PROPRIO_MAX_OPCOES} opções disponíveis e pague a anuidade de ${fmtMoneyBRL(DOMINIO_PROPRIO_VALOR)} (domínio + taxa de administração do serviço, por 12 meses).\n\n` +
+        `${base}/painel/revendedor\n\nDepois do pagamento, o seu domínio fica ativo em até ${DOMINIO_PROPRIO_PRAZO_HORAS} horas.`,
         { marca: false }
       ).catch(() => false));
     }
