@@ -56,11 +56,11 @@ const ASSINATURA_CRV_SERVICE_ID = 'assinatura-codigo-seguranca-crv';
 // dentro dos R$ 30,00 do plano sem virar prejuízo.
 const ASSINATURA_DIGITAL_COTA = 5;
 const ASSINATURA_DIGITAL_SERVICE_ID = 'assinatura-digital';
-// Assinatura Online (assinatura.online, 10/12/2026, R$ 90,00 fixo): assinatura
+// Assinatura Online (assinatura.online, 10/12/2026, R$ 15,00 fixo): assinatura
 // qualificada em nuvem (BirdID/Vidaas). Credenciais SÓ em variável de ambiente —
 // o repositório é público.
 const ASSINATURA_ONLINE_SERVICE_ID = 'assinatura-online';
-const ASSINATURA_ONLINE_PRECO      = 90;
+const ASSINATURA_ONLINE_PRECO      = 15;
 const ASSINATURA_ONLINE_BASE_URL   = 'https://assinatura.online/api/public/v1';
 const ASSINATURA_ONLINE_KEY        = process.env.ASSINATURA_API_KEY    || '';
 const ASSINATURA_ONLINE_SECRET     = process.env.ASSINATURA_API_SECRET || '';
@@ -1689,10 +1689,10 @@ const SERVICES = [
   // Declaração e da ASD, cada envio custa dinheiro na Assinafy
   // (ver ASSINATURA_DIGITAL_COTA).
   { id:'assinatura-digital', name:'Assinatura Digital', group:'Para os Despachantes', basePrice:0, noMarkup:true, inputType:'assinatura_digital', icon:'✍️' },
-  // Assinatura Online (assinatura.online, R$ 90,00): assinatura qualificada em
+  // Assinatura Online (assinatura.online, R$ 15,00): assinatura qualificada em
   // nuvem (BirdID/Vidaas). Grupo próprio porque é pago.
   { id:ASSINATURA_ONLINE_SERVICE_ID, name:'Assinatura Online', group:'Assinatura Online', basePrice:ASSINATURA_ONLINE_PRECO, noMarkup:true, inputType:'assinatura_online', icon:'🔏',
-    slowNote:'Assinatura digital qualificada em nuvem (certificado BirdID ou Vidaas) de um PDF. Você recebe o link de assinatura, o signatário assina com o certificado dele e o documento assinado chega no Histórico e no seu WhatsApp. Só é cobrado quando o documento for assinado.' },
+    slowNote:'Assinatura digital qualificada em nuvem (certificado BirdID ou Vidaas) de um PDF. Você recebe o link de assinatura, o signatário assina com o certificado dele e o documento assinado chega no Histórico e no seu WhatsApp. Para autenticar digitalmente um documento, o signatário precisa ter assinatura (certificado) nos sites birdid.com.br e/ou validcertificadora.com.br. Só é cobrado quando o documento for assinado.' },
   // Verificar CRLV + Data CRV incluído na assinatura — mesmo desenho do Código
   // de Segurança CRV acima: usa a MESMA API do serviço pago do grupo CRV
   // (despbrasil verificar_crlv), mas como serviço separado, para o
@@ -13212,7 +13212,7 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       });
     }
 
-    // ── Assinatura Online (assinatura.online, R$ 90,00) ───────────────────────
+    // ── Assinatura Online (assinatura.online, R$ 15,00) ───────────────────────
     // Cria o pedido de assinatura qualificada em nuvem e devolve o link para o
     // signatário. Cobrança só quando o documento for ASSINADO (entrega em
     // entregarAssinaturaOnline → finalizePendingQuery); recusa/expiração = nada
@@ -19920,7 +19920,7 @@ async function entregarAssinaturaDigital(pend) {
 
 // ── Assinatura Online: entrega do documento assinado ─────────────────────────
 // Idempotente (claim atômico em finalizePendingQuery + checagem do pdf_cache):
-// chamada pela tela, pelo webhook e pelo cron. Cobra (R$ 90,00) só aqui.
+// chamada pela tela, pelo webhook e pelo cron. Cobra (R$ 15,00) só aqui.
 async function entregarAssinaturaOnline(pend) {
   const r = await buscarAssinaturaOnline(pend.signature_id);
   if (r.encerrado) {
