@@ -80,6 +80,15 @@ Entrou em 15/09/2026 no grupo "Para os Despachantes" (`assinatura-digital`, `inp
 - **A tela de acompanhamento não tem barra que anda** (`showAssinaturaProgress`): reaproveita o painel do ATPV-e, mas com a barra parada num estado de espera. Uma curva subindo sozinha prometeria um prazo que não existe — do outro lado tem uma pessoa. O polling também é lento de propósito (20s nos primeiros 10 min, 2 min depois).
 - **Faixa própria na Visão Geral** (`#catalog-assinatura-destaque`, `renderAssinaturaDestaque`), **acima** do bloco Destaques: como card comum no meio da grade ele passaria despercebido. Só aparece quando o serviço está no resultado da busca/filtro atual, para não contradizer a busca logo acima.
 
+### Assinatura Online (assinatura.online, 10/12/2026)
+
+`assinatura-online` (`ASSINATURA_ONLINE_SERVICE_ID`, grupo próprio **"Assinatura Online"**, **R$ 90,00 fixo**, `inputType:'assinatura_online'`), com faixa na Visão Geral **acima da faixa das Consultas Novas** (`#catalog-assinatura-online-destaque`, `renderAssinaturaOnlineDestaque`; pedido do dono). Assinatura qualificada em nuvem (certificado **BirdID** ou **Vidaas**) de um PDF do cliente. Base `https://assinatura.online/api/public/v1`, headers `X-API-Key`/`X-API-Secret` (`ASSINATURA_API_KEY`/`ASSINATURA_API_SECRET`, só em variável de ambiente — repositório público).
+
+- **Fluxo**: `POST /signatures/create` (`provider`, `document_name`, `external_id` = UUID também no `Idempotency-Key`, `signer {full_name, cpf, email}`, `pdf_base64`, `webhook_url` só se `WEBHOOK_BASE_URL` for https) → `{ signature_id, sign_url }`. A consulta fica `aguardando_pdf` com `amount` = preço e o pedido em `assinatura_online_pending`; o `sign_url` aparece na tela de acompanhamento (o cliente entrega ao signatário). **Cobra só com o PDF assinado** (`entregarAssinaturaOnline` → `finalizePendingQuery`); `failed`/`cancelled`/`expired` cancela sem cobrar e avisa no WhatsApp.
+- **Entrega em três gatilhos, todos idempotentes**: `GET /api/queries/:id/assinatura-status` (a mesma tela da Assinatura Digital, `showAssinaturaProgress`), webhook `POST /api/webhooks/assinatura-online` (HMAC-SHA256 de `t.corpo`, header `x-assinatura-signature`, janela de 5 min; é só gatilho — o estado é reconferido na API) e `runAssinaturaOnlinePendingCheck` no cron `crlv-agendado-status`.
+- PDF até 3 MB (corpo da Vercel é 4,5 MB e vai em base64). CPF do signatário só mascarado em `queries.params`.
+- **Ainda não visto contra a API real** (faltavam as credenciais no ambiente): criação, formato do `sign_url`, webhook e download do PDF seguem o exemplo oficial do integrador. Rodar uma vez com `test_mode` antes de divulgar.
+
 ### Recurso de Multa com IA (Anthropic)
 
 Entrou em 05/10/2026 (`recurso-multa-ia`, grupo próprio **"Recurso de Multas"**, **R$ 80,00 fixo**, `inputType:'recurso_multa'`). Gera **defesa prévia** (Notificação de Autuação) ou **recurso à JARI** (Notificação de Penalidade) em PDF. Foi o primeiro serviço com lógica fora do `server.js` (depois vieram o Contrato Social e o Arrendamento Veicular): tudo que é jurídico e a chamada à IA estão em [recurso-multa.js](recurso-multa.js).
@@ -444,3 +453,7 @@ Vitrine que reúne num lugar só os CRLV-e que **não saem na hora** (DF, ES, PB
 ## Variáveis de ambiente (.env)
 
 `DATABASE_URL`, `JWT_SECRET`, `MP_ACCESS_TOKEN`, `MP_PUBLIC_KEY`, `AUTOCRLV_KEY`, `PORTAL_DESP_KEY`, `DATACUBE_TOKEN`, `INFOSIMPLES_TOKEN`, `DESPBRASIL_KEY`, `CONSULTASFACIL_KEY`, `VISTOCAR_LOGIN`, `VISTOCAR_PASSWORD`, `ASSINAFY_API_KEY`, `ASSINAFY_ACCOUNT_ID`, `DIRECTDATA_TOKEN`, `DIRECTDATA_WEBHOOK_SECRET`, `CNPJA_API_KEY` (Consulta CNPJ Completa), `DATACRED_API_KEY` (página ATPVe's e Consultas Novas), `ANTHROPIC_API_KEY` (na Vercel está como `LLM_API_KEY`, aceita se começar com `sk-ant-`), `HEYGEN_API_KEY` (só o vídeo de apresentação do admin — `VIDEO_APRESENTACAO_ID`; o MP4 fica na HeyGen e a rota redireciona para um link assinado novo), `ZAPI_INSTANCE_ID`, `ZAPI_TOKEN`, `ZAPI_CLIENT_TOKEN`, `WEBHOOK_BASE_URL`, `ADMIN_PHONE`. O `.env` existe localmente e não é commitado.
+
+### Numero ATPVe v3 (Placa Fácil, 10/12/2026)
+
+`numero-atpve-v3` (grupo "Débitos e Documentação", **R$ 12,00 fixo**, só placa, ao lado do v2): mesmo POST do v2 (`consultarNumeroAtpveV2(placa, nome, { servico })`), mas com `servico:"Número ATPVe V2"` (`NUMERO_ATPVE_V3_SERVICO`) — o mais completo. Na Reemissão da ATPVe com Comunicação de Venda (`fetchAndExtractAtpveFromV2`) o v3 e o v2 rodam **em paralelo** e os campos são mesclados: o v3 prevalece, o v2 só preenche o que faltar; cada um custa uma chamada. **Formato de sucesso do v3 ainda não visto** — a leitura é a defensiva do v2 (PDF pronto ou JSON com número da ATPVe; sem isso não cobra).

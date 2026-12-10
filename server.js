@@ -56,6 +56,14 @@ const ASSINATURA_CRV_SERVICE_ID = 'assinatura-codigo-seguranca-crv';
 // dentro dos R$ 30,00 do plano sem virar prejuízo.
 const ASSINATURA_DIGITAL_COTA = 5;
 const ASSINATURA_DIGITAL_SERVICE_ID = 'assinatura-digital';
+// Assinatura Online (assinatura.online, 10/12/2026, R$ 90,00 fixo): assinatura
+// qualificada em nuvem (BirdID/Vidaas). Credenciais SÓ em variável de ambiente —
+// o repositório é público.
+const ASSINATURA_ONLINE_SERVICE_ID = 'assinatura-online';
+const ASSINATURA_ONLINE_PRECO      = 90;
+const ASSINATURA_ONLINE_BASE_URL   = 'https://assinatura.online/api/public/v1';
+const ASSINATURA_ONLINE_KEY        = process.env.ASSINATURA_API_KEY    || '';
+const ASSINATURA_ONLINE_SECRET     = process.env.ASSINATURA_API_SECRET || '';
 // Verificar CRLV + Data CRV — quarta cota própria. Mesma razão das duas acima:
 // cada consulta custa na despbrasil (R$ 1,90), então não pode dividir as 50 de
 // placa. Teto de 5 por período, definido pelo dono junto com o serviço.
@@ -631,6 +639,46 @@ async function buscarDocumentoAssinadoAssinafy(documentId) {
   const buf = Buffer.from(await r.arrayBuffer());
   if (buf.slice(0, 4).toString() !== '%PDF') {
     console.error(`[assinatura-digital] download de ${documentId} não veio como PDF.`);
+    return { pronto: false, encerrado: false, status, pdf: null };
+  }
+  return { pronto: true, encerrado: false, status, pdf: buf };
+}
+
+// ── Assinatura Online (assinatura.online) ────────────────────────────────────
+// POST /signatures/create → { signature_id, status, sign_url }; o signatário
+// assina no sign_url com o certificado em nuvem. O PDF assinado só existe
+// depois disso (minutos ou dias). Headers X-API-Key + X-API-Secret.
+async function assinaturaOnlineReq(caminho, { method = 'GET', json, idempotencyKey, binario = false } = {}) {
+  if (!ASSINATURA_ONLINE_KEY || !ASSINATURA_ONLINE_SECRET)
+    throw new Error('Assinatura Online: ASSINATURA_API_KEY/ASSINATURA_API_SECRET não configuradas.');
+  const headers = { 'X-API-Key': ASSINATURA_ONLINE_KEY, 'X-API-Secret': ASSINATURA_ONLINE_SECRET };
+  if (json) headers['Content-Type'] = 'application/json';
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
+  const r = await fetch(`${ASSINATURA_ONLINE_BASE_URL}${caminho}`, {
+    method, headers,
+    body: json ? JSON.stringify(json) : undefined,
+    signal: AbortSignal.timeout(25000),
+  });
+  if (!r.ok) {
+    const txt = await r.text().catch(() => '');
+    // Não loga o corpo enviado (dados pessoais); a recusa deles basta.
+    throw new Error(`Assinatura Online ${caminho}: HTTP ${r.status} ${txt.slice(0, 300)}`);
+  }
+  return binario ? r : r.json();
+}
+
+const ASSINATURA_ONLINE_ENCERRADOS = new Set(['failed', 'cancelled', 'expired']);
+
+// Devolve { pronto, encerrado, status, pdf }.
+async function buscarAssinaturaOnline(signatureId) {
+  const s = await assinaturaOnlineReq(`/signatures/get?signature_id=${encodeURIComponent(signatureId)}`);
+  const status = s?.status || null;
+  if (status !== 'signed')
+    return { pronto: false, encerrado: ASSINATURA_ONLINE_ENCERRADOS.has(status), status, pdf: null, signUrl: s?.sign_url || null };
+  const r = await assinaturaOnlineReq(`/signatures/pdf?signature_id=${encodeURIComponent(signatureId)}`, { binario: true });
+  const buf = Buffer.from(await r.arrayBuffer());
+  if (buf.slice(0, 4).toString() !== '%PDF') {
+    console.error(`[assinatura-online] download de ${signatureId} não veio como PDF.`);
     return { pronto: false, encerrado: false, status, pdf: null };
   }
   return { pronto: true, encerrado: false, status, pdf: buf };
@@ -1470,6 +1518,8 @@ const SERVICES = [
     // responder); religado pelo dono.
     slowNote:'A consulta pode levar até 3 minutos (se a primeira base não responder, tentamos uma segunda). Só é cobrada se o PDF sair.' },
   // Numero ATPVe v2 — Placa Fácil (host facilplacaa.com.br), 03/12/2026. Ver consultarNumeroAtpveV2.
+  { id:'numero-atpve-v3', name:'Numero ATPVe v3', group:'Débitos e Documentação', basePrice:12.00, noMarkup:true, inputType:'placa', icon:'🔢',
+    slowNote:'A consulta pode levar até 5 minutos. Só é cobrada se o resultado sair.' },
   { id:'numero-atpve-v2', name:'Numero ATPVe v2', group:'Débitos e Documentação', basePrice:12.00, noMarkup:true, inputType:'placa', icon:'🔢',
     slowNote:'A consulta pode levar até 5 minutos. Só é cobrada se o resultado sair.' },
   // CRLV-e Rio, com Comunicação de Venda (09/10/2026): Licenciamento + BIN e
@@ -1619,6 +1669,10 @@ const SERVICES = [
   // Declaração e da ASD, cada envio custa dinheiro na Assinafy
   // (ver ASSINATURA_DIGITAL_COTA).
   { id:'assinatura-digital', name:'Assinatura Digital', group:'Para os Despachantes', basePrice:0, noMarkup:true, inputType:'assinatura_digital', icon:'✍️' },
+  // Assinatura Online (assinatura.online, R$ 90,00): assinatura qualificada em
+  // nuvem (BirdID/Vidaas). Grupo próprio porque é pago.
+  { id:ASSINATURA_ONLINE_SERVICE_ID, name:'Assinatura Online', group:'Assinatura Online', basePrice:ASSINATURA_ONLINE_PRECO, noMarkup:true, inputType:'assinatura_online', icon:'🔏',
+    slowNote:'Assinatura digital qualificada em nuvem (certificado BirdID ou Vidaas) de um PDF. Você recebe o link de assinatura, o signatário assina com o certificado dele e o documento assinado chega no Histórico e no seu WhatsApp. Só é cobrado quando o documento for assinado.' },
   // Verificar CRLV + Data CRV incluído na assinatura — mesmo desenho do Código
   // de Segurança CRV acima: usa a MESMA API do serviço pago do grupo CRV
   // (despbrasil verificar_crlv), mas como serviço separado, para o
@@ -2349,6 +2403,21 @@ async function initDB() {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_assinafy_pending_query ON assinafy_pending(query_id);`);
+  // Assinatura Online: pedidos aguardando o signatário assinar no sign_url.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS assinatura_online_pending (
+      id           SERIAL PRIMARY KEY,
+      signature_id VARCHAR(200) UNIQUE NOT NULL,
+      query_id     INTEGER REFERENCES queries(id) ON DELETE CASCADE,
+      user_id      INTEGER REFERENCES users(id) ON DELETE CASCADE,
+      phone        VARCHAR(20),
+      nome_arquivo VARCHAR(255),
+      signatario   VARCHAR(255),
+      sign_url     TEXT,
+      created_at   TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
+  await pool.query(`CREATE INDEX IF NOT EXISTS idx_assinatura_online_pending_query ON assinatura_online_pending(query_id);`);
   // Leituras de notificação do Recurso de Multa com IA: a leitura é grátis,
   // mas cada uma é uma chamada paga na Anthropic — a tabela só existe para o
   // limite diário por cliente (RECURSO_MULTA_LEITURAS_DIA).
@@ -3042,6 +3111,8 @@ app.use(express.json({
     // DirectData: a assinatura (whsec_) é sobre o corpo bruto. Comparação
     // exata do caminho — "/webhook" é prefixo de "/webhooks/vistocar".
     if (DIRECTDATA_WEBHOOK_PATHS.includes(url.split('?')[0])) req.rawBody = buf;
+    // Assinatura Online: HMAC sobre os bytes recebidos.
+    if (url.split('?')[0] === '/api/webhooks/assinatura-online') req.rawBody = buf;
   },
 }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
@@ -8947,10 +9018,21 @@ async function fetchAndExtractAtpveFromConsultasFacil(placa) {
 // extractAtpveRelatorioV2. Sem o número da ATPVe no resultado, lança erro (e a
 // próxima fonte é tentada).
 async function fetchAndExtractAtpveFromV2(placa, tag) {
-  const r = await consultarNumeroAtpveV2(placa, 'Número ATPVe (' + (tag || 'ATPVe com Comunicação de Venda') + ')');
-  if (!r.pdfBuf) throw new Error('Numero ATPVe v2: ' + (r.erro || 'sem resultado'));
-  const fields = await extractAtpveFieldsFromPdf(r.pdfBuf);
-  if (!fields.numeroatpve) throw new Error('Numero ATPVe v2: resultado sem o número da ATPVe');
+  // v3 (mais completo) e v2 rodam juntos (10/12/2026, dono); o v3 manda, o v2 só preenche o que faltar.
+  const etiqueta = 'Número ATPVe (' + (tag || 'ATPVe com Comunicação de Venda') + ')';
+  const ler = async (opts, rotulo) => {
+    const r = await consultarNumeroAtpveV2(placa, etiqueta, opts);
+    if (!r.pdfBuf) throw new Error(rotulo + ': ' + (r.erro || 'sem resultado'));
+    return extractAtpveFieldsFromPdf(r.pdfBuf);
+  };
+  const [v3, v2] = await Promise.allSettled([ler({ servico: NUMERO_ATPVE_V3_SERVICO }, 'Numero ATPVe v3'), ler({}, 'Numero ATPVe v2')]);
+  if (v3.status === 'rejected') console.error(`[${tag}] ${placa}: ${v3.reason?.message}`);
+  if (v2.status === 'rejected') console.error(`[${tag}] ${placa}: ${v2.reason?.message}`);
+  const fields = {};
+  for (const r of [v2, v3]) // v3 por último = prevalece, mas valor vazio não apaga o do v2
+    if (r.status === 'fulfilled')
+      for (const [k, v] of Object.entries(r.value || {})) if (v !== undefined && v !== null && String(v).trim() !== '') fields[k] = v;
+  if (!fields.numeroatpve) throw new Error('Numero ATPVe v2/v3: resultado sem o número da ATPVe');
   return fields;
 }
 
@@ -11979,14 +12061,20 @@ async function consultarCodigoSegurancaPlacaFacil(placa, nomeServico) {
 // ATPVe vira relatório no padrão do site; sem nenhum dos dois não cobra.
 const NUMERO_ATPVE_V2_SERVICE_ID = 'numero-atpve-v2';
 const NUMERO_ATPVE_V2_SERVICO = 'Número ATPVe'; // nome do serviço no fornecedor
-async function consultarNumeroAtpveV2(placa, nomeServico) {
+// Numero ATPVe v3 (10/12/2026, dono, R$ 12,00 fixo): mesmo POST, servico "Número ATPVe V2" — o
+// mais completo; na Reemissão da ATPVe roda junto com o v2 para completar os dados.
+const NUMERO_ATPVE_V3_SERVICE_ID = 'numero-atpve-v3';
+const NUMERO_ATPVE_V3_SERVICO = 'Número ATPVe V2';
+// opts.servico: nome do serviço no fornecedor (padrão "Número ATPVe"; o v3 usa NUMERO_ATPVE_V3_SERVICO).
+async function consultarNumeroAtpveV2(placa, nomeServico, opts = {}) {
   const nome = nomeServico || 'Numero ATPVe v2';
+  const servicoPf = opts.servico || NUMERO_ATPVE_V2_SERVICO;
   let status = 0, texto = '', json = null;
   try {
     const r = await fetch(PLACAFACIL_CODSEG_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', chaveAcesso: PLACAFACIL_KEY },
-      body: JSON.stringify({ servico: NUMERO_ATPVE_V2_SERVICO, placa }),
+      body: JSON.stringify({ servico: servicoPf, placa }),
       signal: AbortSignal.timeout(280000),
     });
     status = r.status;
@@ -11994,7 +12082,7 @@ async function consultarNumeroAtpveV2(placa, nomeServico) {
     try { json = JSON.parse(texto); } catch { /* tratada abaixo */ }
   } catch (e) {
     console.error('[numero-atpve-v2] falha na chamada:', e.message);
-    await registrarPlacaFacil({ status: 0, texto: e.message, sucesso: false, placa, origem: nome, servico: NUMERO_ATPVE_V2_SERVICO });
+    await registrarPlacaFacil({ status: 0, texto: e.message, sucesso: false, placa, origem: nome, servico: servicoPf });
     return { status: 502, erro: 'O sistema do fornecedor não respondeu. Nada foi cobrado — tente novamente em alguns minutos.' };
   }
   const recusou = !json || status >= 400 || json.ok === false || json.sucesso === false || json.success === false || typeof json.error === 'string';
@@ -12025,7 +12113,7 @@ async function consultarNumeroAtpveV2(placa, nomeServico) {
     if (!temNumero) limpo = null;
   }
   const sucesso = !!pdfBuf || !!limpo;
-  await registrarPlacaFacil({ status, json, texto, sucesso, placa, origem: nome, servico: NUMERO_ATPVE_V2_SERVICO });
+  await registrarPlacaFacil({ status, json, texto, sucesso, placa, origem: nome, servico: servicoPf });
   if (!sucesso) {
     console.error(`[numero-atpve-v2] sem resultado: HTTP ${status} ${texto.slice(0, 400)}`);
     if (!json || [401, 402, 403].includes(status) || status >= 500) {
@@ -13104,6 +13192,87 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       });
     }
 
+    // ── Assinatura Online (assinatura.online, R$ 90,00) ───────────────────────
+    // Cria o pedido de assinatura qualificada em nuvem e devolve o link para o
+    // signatário. Cobrança só quando o documento for ASSINADO (entrega em
+    // entregarAssinaturaOnline → finalizePendingQuery); recusa/expiração = nada
+    // cobrado. A consulta fica 'aguardando_pdf' com amount = preço.
+    if (serviceId === ASSINATURA_ONLINE_SERVICE_ID) {
+      const provider = String(params?.provider || '').toLowerCase();
+      const nome     = String(params?.nome || '').trim();
+      const cpf      = String(params?.cpf || '').replace(/\D/g, '');
+      const email    = String(params?.email || '').trim().toLowerCase();
+      const nomeArquivo = String(params?.nomeArquivo || '').trim().slice(0, 200) || 'documento.pdf';
+
+      if (!['birdid', 'vidaas'].includes(provider))
+        return res.status(400).json({ error: 'Escolha o certificado em nuvem do signatário: BirdID ou Vidaas.' });
+      if (nome.length < 3)
+        return res.status(400).json({ error: 'Informe o nome completo de quem vai assinar.' });
+      if (!isValidDoc(cpf) || cpf.length !== 11)
+        return res.status(400).json({ error: 'CPF do signatário inválido.' });
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email))
+        return res.status(400).json({ error: 'E-mail do signatário inválido.' });
+
+      const b64 = String(params?.arquivoBase64 || '').replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+      if (!b64) return res.status(400).json({ error: 'Anexe o PDF que será assinado.' });
+      if (Math.floor(b64.length * 3 / 4) > 3 * 1024 * 1024)
+        return res.status(400).json({ error: 'O PDF passa de 3 MB. Reduza o arquivo e tente de novo.' });
+      let pdfOk = false;
+      try { pdfOk = Buffer.from(b64, 'base64').slice(0, 4).toString() === '%PDF'; } catch {}
+      if (!pdfOk)
+        return res.status(400).json({ error: 'O arquivo anexado não é um PDF válido. Selecione o arquivo novamente.' });
+
+      const externalId = crypto.randomUUID();
+      const corpo = {
+        provider,
+        document_name: nomeArquivo,
+        external_id: externalId,
+        signer: { full_name: nome, cpf, email },
+        pdf_base64: b64,
+      };
+      if (/^https:\/\//.test(WEBHOOK_BASE_URL)) corpo.webhook_url = `${WEBHOOK_BASE_URL}/api/webhooks/assinatura-online`;
+
+      let sig;
+      try {
+        sig = await assinaturaOnlineReq('/signatures/create', { method: 'POST', json: corpo, idempotencyKey: externalId });
+      } catch (e) {
+        console.error(`[${serviceId}] falha ao criar assinatura:`, e.message);
+        return res.status(422).json({ error: 'Não foi possível criar o pedido de assinatura agora. Nada foi cobrado. Tente de novo em instantes ou fale com o suporte.' });
+      }
+      if (!sig?.signature_id || !sig?.sign_url) {
+        console.error(`[${serviceId}] resposta de criação sem signature_id/sign_url.`);
+        return res.status(502).json({ error: 'O serviço de assinatura respondeu de forma inesperada. Nada foi cobrado.' });
+      }
+
+      const qRow = await pool.query(
+        `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, result_type, result_data)
+         VALUES ($1,$2,$3,$4,'aguardando_pdf',$5,'pdf',$6) RETURNING id`,
+        [userId, serviceId, service.name,
+         JSON.stringify({ nomeArquivo, signatario: nome, provider, cpf: `***${cpf.slice(3, 9)}**` }),
+         price,
+         JSON.stringify({ signatureId: sig.signature_id, signatario: nome, nomeArquivo, linkAssinatura: sig.sign_url })]
+      );
+      await pool.query(
+        `INSERT INTO assinatura_online_pending (signature_id, query_id, user_id, phone, nome_arquivo, signatario, sign_url)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (signature_id) DO NOTHING`,
+        [sig.signature_id, qRow.rows[0].id, userId, user.phone || null, nomeArquivo, nome, sig.sign_url]
+      );
+
+      return res.json({
+        success: true,
+        pending: true,
+        queryId: qRow.rows[0].id,
+        result: {
+          status: `Pedido criado! ${nome} precisa abrir o link de assinatura e assinar com o certificado ${provider === 'vidaas' ? 'Vidaas' : 'BirdID'}. Quando o documento for assinado ele aparece aqui no Histórico e chega no seu WhatsApp. Só é cobrado depois de assinado.`,
+          documento: nomeArquivo,
+          signatario: nome,
+          link_assinatura: sig.sign_url,
+          protocolo: sig.signature_id,
+        },
+        charged: 0,
+      });
+    }
+
     // ── Consulta CNPJ Completa com Localização (CNPJá comercial, R$ 18,00) ─────
     // Débito só com o PDF pronto; imagem que falhar sai como "indisponível"
     // dentro do relatório, sem barrar a entrega.
@@ -13307,12 +13476,13 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
 
     // ── Numero ATPVe v2 — Placa Fácil (ver consultarNumeroAtpveV2) ──────────────
     // Só cobra com o PDF (ou o número) em mãos.
-    if (serviceId === NUMERO_ATPVE_V2_SERVICE_ID) {
+    if (serviceId === NUMERO_ATPVE_V2_SERVICE_ID || serviceId === NUMERO_ATPVE_V3_SERVICE_ID) {
+      const ehV3 = serviceId === NUMERO_ATPVE_V3_SERVICE_ID;
       const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
       if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
         return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
 
-      const cons = await consultarNumeroAtpveV2(placa, service.name);
+      const cons = await consultarNumeroAtpveV2(placa, service.name, ehV3 ? { servico: NUMERO_ATPVE_V3_SERVICO } : {});
       if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
       const { pdfBuf } = cons;
 
@@ -13333,7 +13503,7 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
 
       await notifyAdminNewQuery(user, service, price, { placa });
-      const nomeArq = `mcdespachadoria-numero-atpve-v2-${placa}.pdf`;
+      const nomeArq = `mcdespachadoria-numero-atpve-${ehV3 ? 'v3' : 'v2'}-${placa}.pdf`;
       if (user.phone)
         await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
       res.setHeader('Content-Type', 'application/pdf');
@@ -19723,6 +19893,99 @@ async function entregarAssinaturaDigital(pend) {
   return { entregue: true };
 }
 
+// ── Assinatura Online: entrega do documento assinado ─────────────────────────
+// Idempotente (claim atômico em finalizePendingQuery + checagem do pdf_cache):
+// chamada pela tela, pelo webhook e pelo cron. Cobra (R$ 90,00) só aqui.
+async function entregarAssinaturaOnline(pend) {
+  const r = await buscarAssinaturaOnline(pend.signature_id);
+  if (r.encerrado) {
+    const marcado = await pool.query(
+      `UPDATE queries SET status='cancelado' WHERE id=$1 AND status='aguardando_pdf' RETURNING id`, [pend.query_id]);
+    await pool.query('DELETE FROM assinatura_online_pending WHERE signature_id=$1', [pend.signature_id]);
+    if (marcado.rows.length && pend.phone) {
+      const motivo = r.status === 'expired' ? 'o prazo de assinatura expirou'
+        : r.status === 'cancelled' ? 'o pedido foi cancelado' : 'a assinatura falhou';
+      await sendWhatsApp(pend.phone,
+        `⚠️ *Assinatura Online*\n\nO documento "${pend.nome_arquivo}" não foi assinado: ${motivo}. Nada foi cobrado.\n\nSe precisar, envie de novo pelo painel.`).catch(() => {});
+    }
+    return { entregue: false, motivo: `encerrado sem assinatura (${r.status})` };
+  }
+  if (!r.pronto) return { entregue: false, motivo: `ainda não assinado (${r.status || 'sem status'})` };
+
+  const jaTem = await pool.query('SELECT 1 FROM pdf_cache WHERE query_id=$1 AND expires_at > NOW()', [pend.query_id]);
+  if (jaTem.rows.length) {
+    await pool.query('DELETE FROM assinatura_online_pending WHERE signature_id=$1', [pend.signature_id]);
+    return { entregue: false, motivo: 'documento já havia sido entregue' };
+  }
+  const fechou = await finalizePendingQuery(pend.query_id, pend.user_id, `Consulta: Assinatura Online — ${pend.nome_arquivo}`);
+  if (!fechou) return { entregue: false, motivo: 'pedido já fechado por outra execução' };
+
+  const token = crypto.randomBytes(32).toString('hex');
+  await pool.query(
+    `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
+    [pend.query_id, pend.user_id, token, r.pdf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+  );
+  if (pend.phone) {
+    const caption = `✅ *Documento assinado!*\n📄 ${pend.nome_arquivo}\n✍️ Assinado por: ${pend.signatario}\n\nAssinatura Online pela MC Despachadoria.`;
+    const enviado = await sendWhatsAppPdf(pend.phone, r.pdf, `assinado-${pend.nome_arquivo}`, caption)
+      .catch(e => { console.error('Erro ao enviar documento assinado (online) por WhatsApp:', e.message); return false; });
+    if (enviado) await pool.query('UPDATE queries SET whatsapp_sent_at = NOW() WHERE id=$1', [pend.query_id]).catch(() => {});
+  }
+  await pool.query('DELETE FROM assinatura_online_pending WHERE signature_id=$1', [pend.signature_id]);
+  console.log(`✅ Assinatura Online entregue [signature ${pend.signature_id}, query ${pend.query_id}]`);
+  return { entregue: true };
+}
+
+// Webhook da assinatura.online. HMAC-SHA256 de `${t}.${corpo bruto}` com o
+// ASSINATURA_API_SECRET, header x-assinatura-signature "t=...,v1=...", janela de
+// 5 min. O webhook NÃO é confiável sozinho: só serve de gatilho — o estado real
+// é reconferido na API (entregarAssinaturaOnline faz o GET).
+function validarWebhookAssinaturaOnline(req) {
+  if (!ASSINATURA_ONLINE_SECRET || !req.rawBody) return false;
+  const campos = new Map();
+  for (const parte of String(req.headers['x-assinatura-signature'] || '').split(',')) {
+    const i = parte.indexOf('=');
+    if (i <= 0) return false;
+    const k = parte.slice(0, i).trim();
+    if (campos.has(k)) return false;
+    campos.set(k, parte.slice(i + 1).trim());
+  }
+  const t = campos.get('t'), v1 = campos.get('v1');
+  if (!t || !/^\d+$/.test(t) || !v1 || !/^[a-fA-F0-9]{64}$/.test(v1)) return false;
+  if (Math.abs(Math.floor(Date.now() / 1000) - Number(t)) > 300) return false;
+  const esperada = crypto.createHmac('sha256', ASSINATURA_ONLINE_SECRET)
+    .update(`${t}.`, 'utf8').update(req.rawBody).digest();
+  const recebida = Buffer.from(v1, 'hex');
+  return recebida.length === esperada.length && crypto.timingSafeEqual(recebida, esperada);
+}
+
+app.post('/api/webhooks/assinatura-online', async (req, res) => {
+  if (!validarWebhookAssinaturaOnline(req)) return res.status(401).json({ error: 'invalid_webhook_signature' });
+  const id = String(req.body?.signature_id || '').slice(0, 200);
+  if (!id) return res.status(400).json({ error: 'invalid_webhook_payload' });
+  try {
+    await ensureDbReady();
+    const pr = await pool.query('SELECT * FROM assinatura_online_pending WHERE signature_id=$1', [id]);
+    if (pr.rows.length) await entregarAssinaturaOnline(pr.rows[0]);
+    return res.status(204).end();
+  } catch (e) {
+    console.error('[assinatura-online] webhook:', e.message);
+    return res.status(503).json({ error: 'webhook_processing_retry' });   // a emissora reenvia
+  }
+});
+
+async function runAssinaturaOnlinePendingCheck() {
+  await ensureDbReady();
+  const { rows } = await pool.query(`SELECT * FROM assinatura_online_pending ORDER BY created_at ASC LIMIT 100`);
+  let entregues = 0;
+  for (const row of rows) {
+    try { if ((await entregarAssinaturaOnline(row)).entregue) entregues++; }
+    catch (e) { console.error(`Erro ao checar assinatura online [${row.signature_id}]:`, e.message); }
+    await new Promise(r => setTimeout(r, 300));
+  }
+  return { verificadas: rows.length, entregues };
+}
+
 // ── GET /api/queries/:id/assinatura-status ───────────────────────────────────
 // Alimenta a tela de acompanhamento do painel. Igual à do ATPV-e: a cada
 // consulta TENTA buscar o documento assinado, porque quem está com a tela aberta
@@ -19740,8 +20003,12 @@ app.get('/api/queries/:id/assinatura-status', requireAuth, async (req, res) => {
     if (q.status === 'aguardando_pdf') {
       await ensureDbReady();   // assinafy_pending é tabela nova — ver ensureDbReady
       const pr = await pool.query('SELECT * FROM assinafy_pending WHERE query_id=$1', [q.id]);
-      if (pr.rows.length) {
-        try { await entregarAssinaturaDigital(pr.rows[0]); }
+      const po = pr.rows.length ? { rows: [] } : await pool.query('SELECT * FROM assinatura_online_pending WHERE query_id=$1', [q.id]);
+      if (pr.rows.length || po.rows.length) {
+        try {
+          if (pr.rows.length) await entregarAssinaturaDigital(pr.rows[0]);
+          else await entregarAssinaturaOnline(po.rows[0]);
+        }
         catch (e) { console.error(`[assinatura-status] falha ao buscar o documento da query ${q.id}:`, e.message); }
         const rel = await pool.query('SELECT status FROM queries WHERE id=$1', [q.id]);
         if (rel.rows.length) q.status = rel.rows[0].status;
@@ -19757,7 +20024,7 @@ app.get('/api/queries/:id/assinatura-status', requireAuth, async (req, res) => {
     if (q.status === 'cancelado')
       return res.json({
         situacao: 'cancelado', decorridoSegundos,
-        mensagem: 'O documento não foi assinado. Nada foi descontado da sua cota além deste envio.',
+        mensagem: 'O documento não foi assinado. Se foi uma Assinatura Online, nada foi cobrado; na Assinatura Digital, só este envio da cota foi usado.',
       });
     return res.json({ situacao: 'aguardando', decorridoSegundos });
   } catch (err) {
@@ -25495,6 +25762,10 @@ app.get('/api/cron/crlv-agendado-status', async (req, res) => {
     let assinafy = null;
     try { assinafy = await runAssinafyPendingCheck(); }
     catch (e) { console.error('Erro na checagem de assinaturas pendentes:', e.message); assinafy = { erro: e.message }; }
+    // Assinatura Online (assinatura.online) — mesma carona, rede de segurança do webhook.
+    let assinOnline = null;
+    try { assinOnline = await runAssinaturaOnlinePendingCheck(); }
+    catch (e) { console.error('Erro na checagem de Assinatura Online:', e.message); assinOnline = { erro: e.message }; }
     // Emissões de ATPV-e da DataCred em conferência — mesma carona.
     let datacred = null;
     try { datacred = await runDataCredPendingCheck(); }
@@ -25503,7 +25774,7 @@ app.get('/api/cron/crlv-agendado-status', async (req, res) => {
     let crdd = null;
     try { crdd = await runCrddPendingCheck(); }
     catch (e) { console.error('Erro na checagem de ATPVe Rio v2:', e.message); crdd = { erro: e.message }; }
-    res.json({ success: true, ...result, vistocar, assinafy, datacred, crdd });
+    res.json({ success: true, ...result, vistocar, assinafy, assinOnline, datacred, crdd });
   } catch (err) {
     console.error('Erro no cron crlv-agendado-status:', err.message);
     res.status(500).json({ error: err.message });
