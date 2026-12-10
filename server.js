@@ -662,12 +662,32 @@ async function assinaturaOnlineReq(caminho, { method = 'GET', json, idempotencyK
   if (!r.ok) {
     const txt = await r.text().catch(() => '');
     // Não loga o corpo enviado (dados pessoais); a recusa deles basta.
-    throw new Error(`Assinatura Online ${caminho}: HTTP ${r.status} ${txt.slice(0, 300)}`);
+    const err = new Error(`Assinatura Online ${caminho}: HTTP ${r.status} ${txt.slice(0, 300)}`);
+    err.status = r.status;
+    try { err.code = JSON.parse(txt)?.code || null; } catch { err.code = null; }
+    throw err;
   }
   return binario ? r : r.json();
 }
 
-const ASSINATURA_ONLINE_ENCERRADOS = new Set(['failed', 'cancelled', 'expired']);
+// Aviso ao ADMIN_PHONE no máximo uma vez por hora (igual ao da DataCred/CNPJá).
+let assinaturaOnlineAvisoEm = 0;
+function avisarAdminAssinaturaOnline(motivo) {
+  if (!ADMIN_PHONE || Date.now() - assinaturaOnlineAvisoEm < 3600 * 1000) return;
+  assinaturaOnlineAvisoEm = Date.now();
+  sendWhatsApp(ADMIN_PHONE, `⚠️ *Assinatura Online*\n${motivo}\n\nOs pedidos novos estão sendo recusados, sem cobrar, até isso ser resolvido.`).catch(() => {});
+}
+// Erro da API que não é culpa do cliente nem passa sozinho: limite do plano,
+// credencial recusada ou saldo/fatura. Devolve o texto para o admin ou null.
+function motivoIndisponivelAssinaturaOnline(e) {
+  if (e?.code === 'signers_limit_reached') return 'O plano atingiu o limite de pessoas assinantes do ciclo. É preciso falar com o comercial da assinatura.online para ampliar.';
+  if (e?.status === 401) return 'A assinatura.online recusou a chave de API (401). Confira ASSINATURA_API_KEY/ASSINATURA_API_SECRET.';
+  if (e?.status === 402 || e?.status === 403) return `A assinatura.online recusou o pedido (HTTP ${e.status}${e.code ? `, ${e.code}` : ''}). Veja o plano/saldo da conta.`;
+  if (/não configuradas/.test(e?.message || '')) return 'ASSINATURA_API_KEY/ASSINATURA_API_SECRET não estão configuradas no servidor.';
+  return null;
+}
+
+const ASSINATURA_ONLINE_ENCERRADOS =new Set(['failed', 'cancelled', 'expired']);
 
 // Devolve { pronto, encerrado, status, pdf }.
 async function buscarAssinaturaOnline(signatureId) {
@@ -13237,6 +13257,11 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
         sig = await assinaturaOnlineReq('/signatures/create', { method: 'POST', json: corpo, idempotencyKey: externalId });
       } catch (e) {
         console.error(`[${serviceId}] falha ao criar assinatura:`, e.message);
+        const indisponivel = motivoIndisponivelAssinaturaOnline(e);
+        if (indisponivel) {
+          avisarAdminAssinaturaOnline(indisponivel);
+          return res.status(503).json({ error: 'A Assinatura Online está temporariamente indisponível. Nada foi cobrado. Tente novamente mais tarde.' });
+        }
         return res.status(422).json({ error: 'Não foi possível criar o pedido de assinatura agora. Nada foi cobrado. Tente de novo em instantes ou fale com o suporte.' });
       }
       if (!sig?.signature_id || !sig?.sign_url) {
