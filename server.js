@@ -4736,6 +4736,16 @@ async function adicionarDominioVercel(dominio) {
   const pendente = [];
   const projeto = `/v10/projects/${encodeURIComponent(VERCEL_PROJECT_ID)}/domains`;
   for (const corpo of [{ name: dominio }, { name: `www.${dominio}`, redirect: dominio, redirectStatusCode: 308 }]) {
+    // Domínio que já está neste projeto (adicionado à mão, até com o
+    // redirecionamento ao contrário — apex → www, jsmconsultarj.com.br em
+    // 11/12/2026) é aceito como está: tentar recriar o www com redirect para o
+    // apex dava 400 "Redirects cannot be chained" e o "Ativo" era recusado.
+    const jaNoProjeto = await vercelApi('GET', `/v9/projects/${encodeURIComponent(VERCEL_PROJECT_ID)}/domains/${encodeURIComponent(corpo.name)}`);
+    if (jaNoProjeto.status === 200) {
+      if (jaNoProjeto.dados.verified === false)
+        for (const v of jaNoProjeto.dados.verification || []) pendente.push(`verificação ${v.type} em ${v.domain}: ${v.value}`);
+      continue;
+    }
     let { status, dados } = await vercelApi('POST', projeto, corpo);
     if (status === 409) {
       const existente = await vercelApi('GET', `/v9/projects/${encodeURIComponent(VERCEL_PROJECT_ID)}/domains/${encodeURIComponent(corpo.name)}`);
