@@ -7993,7 +7993,33 @@ async function fetchComunicadoDataVenda(placa, renavam) {
   } catch (e) {
     console.error(`[consultar-Numero-ATPVE] Comunicado de venda da despbrasil (reserva) falhou (placa ${placa}):`, e.message);
   }
+  // 3ª fonte (dono, 12/12/2026): o "renavam_comunicacao_venda" da Placa Fácil,
+  // R$ 0,60 de custo. Em 12/12/2026 o portal deu timeout e a despbrasil 500
+  // ao mesmo tempo (EBC9E39) e a ATPVe saiu recusada por falta da data.
+  try {
+    return await fetchComunicadoDataVendaPlacaFacil(placa);
+  } catch (e) {
+    console.error(`[consultar-Numero-ATPVE] Comunicado de venda da Placa Fácil (2ª reserva) falhou (placa ${placa}):`, e.message);
+  }
   return { consultado: false, dataVenda: null };
+}
+
+// ocorrencias[].data_venda_iso (AAAA-MM-DD) e indicador_situacao_descricao.
+// Vale a "Ativ…"; sem ela, a de data mais recente. Lista vazia = placa sem
+// comunicação (consultado:true, sem data), como nas outras fontes.
+async function fetchComunicadoDataVendaPlacaFacil(placa) {
+  const cons = await consultarServicoPlacaFacil('renavam_comunicacao_venda', placa, 'Número ATPVe (data da venda)', j => Array.isArray(j.ocorrencias));
+  if (cons.erro) throw new Error(cons.erro);
+  const oc = cons.json.ocorrencias
+    .map(o => {
+      // Resposta real (KGU3A76, 12/12/2026): data_venda em dd/mm/aaaa, sem campo ISO.
+      const br = DATA_BR_RE.exec(String(o?.data_venda || ''));
+      const iso = br ? br[1].split('/').reverse().join('-') : String(o?.data_venda_iso || '').slice(0, 10);
+      return { iso, ativo: /^ativ/i.test(String(o?.indicador_situacao_descricao || '')) };
+    })
+    .filter(o => /^\d{4}-\d{2}-\d{2}$/.test(o.iso));
+  const e = oc.find(o => o.ativo) || oc.sort((a, b) => b.iso.localeCompare(a.iso))[0];
+  return { consultado: true, dataVenda: e ? e.iso.split('-').reverse().join('/') : null };
 }
 
 // comunicado_venda da despbrasil (R$ 4,50, só placa, ~19 s). A doc mostra
