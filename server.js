@@ -12750,7 +12750,8 @@ function buildComunicacaoVendaWhatsPdfBuffer(service, placa, d) {
       doc.on('error', reject);
       const now = new Date();
       const t = v => (v === null || v === undefined || String(v).trim() === '') ? 'Nada consta' : String(v).trim();
-      const data = iso => /^\d{4}-\d{2}-\d{2}/.test(String(iso || '')) ? String(iso).slice(0, 10).split('-').reverse().join('/') : 'Nada consta';
+      // A resposta real traz dd/mm/aaaa (data_venda, data_registro — KGU3A76, 12/12/2026); os blocos *_iso, AAAA-MM-DD. Os dois valem.
+      const data = v => /^\d{4}-\d{2}-\d{2}/.test(String(v || '')) ? String(v).slice(0, 10).split('-').reverse().join('/') : (/^\d{2}\/\d{2}\/\d{4}/.test(String(v || '')) ? String(v).slice(0, 10) : 'Nada consta');
       const quando = (iso, hora) => data(iso) === 'Nada consta' ? 'Nada consta' : `${data(iso)}${hora ? ' ' + hora : ''}`;
       const oc = d.ocorrencias || [];
       pdfReportHeader(doc, service.name.toUpperCase(), now);
@@ -12762,10 +12763,10 @@ function buildComunicacaoVendaWhatsPdfBuffer(service, placa, d) {
         pdfFieldGrid(doc, [['Resultado', 'Nenhuma comunicação de venda encontrada para este veículo.']]);
       }
       oc.forEach((o, i) => {
-        if (oc.length > 1) pdfSubBar(doc, `Comunicação ${i + 1} — venda em ${data(o.data_venda_iso)}`);
+        if (oc.length > 1) pdfSubBar(doc, `Comunicação ${i + 1} — venda em ${data(o.data_venda_iso || o.data_venda)}`);
         pdfFieldGrid(doc, [
-          ['Data da venda', data(o.data_venda_iso)], ['Situação', t(o.indicador_situacao_descricao)],
-          ['Registro', quando(o.data_registro_iso, o.hora_registro_iso)], ['Local da venda', t(o.cod_municipio_local_venda_descricao)],
+          ['Data da venda', data(o.data_venda_iso || o.data_venda)], ['Situação', t(o.indicador_situacao_descricao)],
+          ['Registro', quando(o.data_registro_iso || o.data_registro, o.hora_registro_iso || o.hora_registro)], ['Local da venda', t(o.cod_municipio_local_venda_descricao)],
           ['Comprador', t(o.nome_comprador)], [t(o.tipo_documento_comprador_descricao) === 'Nada consta' ? 'Documento' : o.tipo_documento_comprador_descricao, t(o.numero_documento_comprador)],
           ['Endereço', [o.logradouro_comprador, o.numero_imovel_comprador, o.complemento_imovel_comprador].filter(x => x && String(x).trim()).join(', ') || 'Nada consta'],
           ['Bairro', t(o.bairro_imovel_comprador)],
@@ -12780,7 +12781,7 @@ function buildComunicacaoVendaWhatsPdfBuffer(service, placa, d) {
         pdfFieldGrid(doc, [
           ['Proprietário no CRV', t(v.nome_proprietario_crv)], [t(v.tipo_documento_proprietario_crv_descricao) === 'Nada consta' ? 'Documento' : v.tipo_documento_proprietario_crv_descricao, t(v.numero_documento_proprietario_crv)],
           ['Número do CRV', t(v.numero_crv)], ['Via', t(v.numero_via_crv)],
-          ['Emissão do CRV', data(v.data_emissao_crv_iso)], ['UF de emissão', t(v.uf_emissao_crv)],
+          ['Emissão do CRV', data(v.data_emissao_crv_iso || v.data_emissao_crv)], ['UF de emissão', t(v.uf_emissao_crv)],
           ['Ano de fabricação', t(v.ano_fabricacao_crv)], ['Ano do modelo', t(v.ano_modelo_crv)],
         ]);
         const c = d.dados_cartorio || {};
@@ -12795,8 +12796,8 @@ function buildComunicacaoVendaWhatsPdfBuffer(service, placa, d) {
         doc.moveDown(0.4);
         pdfBar(doc, 'SITUAÇÃO');
         pdfFieldGrid(doc, [
-          ['Situação', t(k.indicador_situacao_descricao)], ['Última atualização', quando(k.data_situacao_iso, k.hora_situacao_iso)],
-          ['Aceite da UF', data(k.data_aceite_uf_registro_iso)], ['Cancelamento', cancelada ? quando(k.data_cancelamento_iso, k.hora_cancelamento_iso) : 'Não cancelada'],
+          ['Situação', t(k.indicador_situacao_descricao)], ['Última atualização', quando(k.data_situacao_iso || k.data_situacao || oc[0]?.data_situacao, k.hora_situacao_iso || k.hora_situacao || oc[0]?.hora_situacao)],
+          ['Aceite da UF', data(k.data_aceite_uf_registro_iso || k.data_aceite_uf_registro)], ['Cancelamento', cancelada ? quando(k.data_cancelamento_iso, k.hora_cancelamento_iso) : 'Não cancelada'],
         ]);
       }
       doc.moveDown(0.4);
