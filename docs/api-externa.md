@@ -19,16 +19,16 @@ UFs atendidas e preço por emissão:
 
 | UF | RJ | SP | MG | MS | GO | PR | RS | DF |
 |---|---|---|---|---|---|---|---|---|
-| R$ | 47,84 | 38,90 | 47,84 | 47,84 | 79,84 | 79,84 | 79,84 | 192,00 |
+| R$ | 49,90 | 38,90 | 35,00 | 47,84 | 79,84 | 79,84 | 79,84 | 192,00 |
 
 Contas com preço combinado pagam o preço combinado.
 
 | Método | Rota | Descrição | Cobra? |
 |---|---|---|---|
-| `POST` | `/api/v1/dcr-atpve-rj` | Emitir ATPV-e do Rio de Janeiro | R$ 47,84 |
+| `POST` | `/api/v1/dcr-atpve-rj` | Emitir ATPV-e do Rio de Janeiro | R$ 49,90 |
 | `POST` | `/api/v1/dcr-atpve-df` | Emitir ATPV-e do Distrito Federal | R$ 192,00 |
 | `POST` | `/api/v1/dcr-atpve-go` | Emitir ATPV-e de Goiás | R$ 79,84 |
-| `POST` | `/api/v1/dcr-atpve-mg` | Emitir ATPV-e de Minas Gerais | R$ 47,84 |
+| `POST` | `/api/v1/dcr-atpve-mg` | Emitir ATPV-e de Minas Gerais | R$ 35,00 |
 | `POST` | `/api/v1/dcr-atpve-ms` | Emitir ATPV-e do Mato Grosso do Sul | R$ 47,84 |
 | `POST` | `/api/v1/dcr-atpve-pr` | Emitir ATPV-e do Paraná | R$ 79,84 |
 | `POST` | `/api/v1/dcr-atpve-rs` | Emitir ATPV-e do Rio Grande do Sul | R$ 79,84 |

@@ -338,7 +338,7 @@ const DATACRED_ATPVE_UFS = ['DF', 'GO', 'MG', 'MS', 'PR', 'RJ', 'RS', 'SP'];
 // Preço da emissão por UF (tabela do dono, 22/10/2026) — não segue o custo +
 // 60% do resto da página. O catálogo mostra o menor ("a partir de") e o painel
 // troca o preço na tela quando a UF é escolhida (precosUf no /api/services).
-const DATACRED_ATPVE_PRECOS = { RJ: 47.84, DF: 192.00, GO: 79.84, MG: 47.84, MS: 47.84, PR: 79.84, RS: 79.84, SP: 38.90 };
+const DATACRED_ATPVE_PRECOS = { RJ: 49.90, DF: 192.00, GO: 79.84, MG: 35.00, MS: 47.84, PR: 79.84, RS: 79.84, SP: 38.90 };
 const DATACRED_ATPVE_UFS_ANEXO = new Set(['DF', 'GO', 'MS', 'PR', 'RS', 'SP']);
 const DATACRED_ATPVE_SERVICE_ID = 'dcr-atpve';
 // ATPVe Rio v2 (24/11/2026, pedido do dono, R$ 46,00 fixo): a Intenção de Venda do
