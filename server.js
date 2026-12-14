@@ -1555,7 +1555,7 @@ const SERVICES = [
   // CRLV-e Rio, com Comunicação de Venda (09/10/2026): Licenciamento + BIN e
   // Consulta Comunicado do portal montados no modelo do CRLV-e — ver
   // gerarCrlveComunicacaoVenda. Só sai com comunicação de venda, intenção de venda ou gravame.
-  { id:'crlve-comunicacao-venda',         name:'CRLV-e Rio, com Comunicação de Venda e ou Intenção de Venda, ou Gravame', group:'Débitos e Documentação', basePrice:80.00, noMarkup:true, inputType:'placa', icon:'🚘', soWhatsAviso:true,
+  { id:'crlve-comunicacao-venda',         name:'CRLV-e Rio, com Comunicação de Venda e ou Intenção de Venda, ou Gravame', group:'Débitos e Documentação', basePrice:80.00, noMarkup:true, inputType:'placa', icon:'🚘',
     slowNote:'ATENÇÃO, ao inserir a placa você concorda com os termos: "Devido ao formato como este CRLVe é gerado, o QR Code não faz leitura — todas as demais informações deste documento são reais. Esse modelo de CRLVe serve para o Despachante usar para fins profissionais, quando necessita do CRLVe real e não tem as informações. Obs.: mesmo que esteja com todos os débitos pagos, mas no sistema não tiver atualizado para o ano vigente, vai sair o último CRLVe que estiver no sistema."',
     noteStyle:'danger',
     modeloUrl:'/assets/modelo-crlve.pdf', modeloLabel:'Visualize modelo do CRLVe' },
@@ -20518,7 +20518,7 @@ const BOT_WHATS_MENU = [
   { id: 'atpve-placa-whats', rotulo: '📝 Reemissão ATPV-e (só Placa)' },
   // Dono, 03/12/2026: de volta ao WhatsApp, automática (Numero ATPVe v2 como 1ª fonte).
   { id: ATPVE_AGENDADA_SERVICE_ID, rotulo: '🔢 Reemissão da ATPVe Com Comunicação de Venda' },
-  // Dono, 18/11/2026: só pelo WhatsApp (soWhatsAviso); o painel abre o aviso do @consultar.
+  // Dono, 18/11/2026: só pelo WhatsApp (soWhatsAviso); voltou ao painel e às regras de pagamento das outras em 14/12/2026 (segue aqui também).
   { id: 'crlve-comunicacao-venda', rotulo: '🚘 CRLV-e Rio, com Comunicação de Venda e ou Intenção de Venda, ou Gravame' },
   { id: 'dcr-pacote-completa-top', rotulo: '🚘 Pacote Veicular Completa TOP' },
   { id: 'consulta-debitos-portal', rotulo: '💳 Consulta de Débitos' },
@@ -21129,7 +21129,8 @@ const PAGUE_CONSULTA_FASE_TESTE = new Set(['consultar-crlv-rj']);
 // Cancelamento de ATPV-e fora de vez, antes e depois do 15/12 (dono, 27/11/2026):
 // é instável, precisa de várias tentativas, e PIX na hora com reembolso a cada
 // falha ficou insustentável. Segue só por saldo/fatura.
-const PAGUE_CONSULTA_NUNCA = new Set(['dcr-cancelamento-atpve']);
+// A emissão de ATPV-e (dcr-atpve, ATPVe Rio) entrou na mesma regra em 14/12/2026 (dono, pedido de dias antes): só saldo/fatura.
+const PAGUE_CONSULTA_NUNCA = new Set(['dcr-cancelamento-atpve', DATACRED_ATPVE_SERVICE_ID]);
 // CRLV-e agendado (entrega horas depois, a consulta fica pendente): fora do pagamento avulso (dono, 23/11/2026).
 const ehConsultaAgendada = svc => svc.group === 'CRLV-e Agendado' || /^(crlv-agendado-|dcr-crlv-ag-)/.test(svc.id) || svc.id === 'dc-crlve-rs-v2';
 // ATPVe Rio v2 (24/11/2026, dono): só por PIX na hora — nunca saldo nem fatura — e
