@@ -263,7 +263,17 @@ const PRF_TIPOS = { EmAberto: 'Autuações/Multas em aberto', Pagas: 'Multas pag
 // a comunicação de venda. A EMISSÃO de ATPV-e (intenção de venda) tem fluxo
 // próprio, assíncrono — ver emitirAtpveDataCred.
 const DATACRED_BASE_URL = 'https://app.datacredconsultas.com.br/api/v1';
-const DATACRED_API_KEY  = process.env.DATACRED_API_KEY || '';
+const DATACRED_API_KEY_PADRAO = process.env.DATACRED_API_KEY || '';
+// Segunda conta DataCred, PRÉ-PAGA (15/12/2026, dono): atende só a emissão de
+// ATPV-e do RJ e o cancelamento de ATPV-e do RJ, a partir de DATACRED_PRE_INICIO
+// (00:01 de Brasília de 15/12/2026). O preço do cliente não muda; só muda de
+// qual conta sai o custo. Tudo o mais continua na conta de DATACRED_API_KEY.
+// A chave só existe em variável de ambiente (repositório público). Cada pedido
+// guarda a conta em que nasceu (coluna `conta`), porque os ids de emissão de uma
+// conta não valem na outra — o acompanhamento tem de ir à conta certa.
+const DATACRED_PRE_API_KEY = process.env.DATACRED_PRE_API_KEY || '';
+const DATACRED_PRE_INICIO  = Date.UTC(2026, 11, 15, 3, 1);   // 00:01 BRT = 03:01 UTC
+const contaDataCredRJ = () => (DATACRED_PRE_API_KEY && Date.now() >= DATACRED_PRE_INICIO) ? 'pre' : 'padrao';
 const DATACRED_MARKUP   = 1.60;
 const DATACRED_GRUPO    = "ATPVe's e Consultas Novas";
 // UFs em que o CRLV-e exige o renavam (doc, "CRLV-e — o passo a passo exato").
@@ -2547,6 +2557,9 @@ async function initDB() {
       atualizado_em    TIMESTAMPTZ DEFAULT NOW()
     );
   `);
+  // Conta DataCred em que o pedido nasceu ('padrao' | 'pre'), ver DATACRED_PRE_API_KEY.
+  await pool.query(`ALTER TABLE datacred_pendentes ADD COLUMN IF NOT EXISTS conta TEXT NOT NULL DEFAULT 'padrao'`);
+  await pool.query(`ALTER TABLE datacred_cancelamentos ADD COLUMN IF NOT EXISTS conta TEXT NOT NULL DEFAULT 'padrao'`);
   // Emissão/consulta da página Consultas Novas que falhou no fornecedor: os
   // params como o cliente enviou (anexos inclusos) para o "Tentar novamente"
   // do admin rodar de novo pelo fluxo normal. Ver registrarFalhaNova.
@@ -10901,8 +10914,9 @@ function acharPdfDirectData(obj, prof = 0) {
 }
 
 // ── DataCred (ver DATACRED_SVCS) ─────────────────────────────────────────────
-async function chamarDataCred(caminho, { method = 'GET', body } = {}) {
-  if (!DATACRED_API_KEY) throw Object.assign(new Error('DATACRED_API_KEY ausente'), { semChave: true });
+async function chamarDataCred(caminho, { method = 'GET', body, conta = 'padrao' } = {}) {
+  const DATACRED_API_KEY = conta === 'pre' ? DATACRED_PRE_API_KEY : DATACRED_API_KEY_PADRAO;
+  if (!DATACRED_API_KEY) throw Object.assign(new Error(conta === 'pre' ? 'DATACRED_PRE_API_KEY ausente' : 'DATACRED_API_KEY ausente'), { semChave: true });
   const r = await fetch(`${DATACRED_BASE_URL}${caminho}`, {
     method,
     // O Cloudflare na frente da API deles respondeu 403 "Just a moment..." (o
@@ -10934,7 +10948,8 @@ const msgDataCred = j => semMarcaDataCred(j?.mensagem || j?.erro || j?.detail ||
 // Saldo acabou (402) ou chave recusada (401/403) é problema nosso: o cliente
 // vê "indisponível" e o ADMIN_PHONE é avisado no máximo uma vez por hora.
 let dataCredAvisoEm = 0;
-function avisarAdminDataCred(motivo) {
+function avisarAdminDataCred(motivo, conta = 'padrao') {
+  if (conta === 'pre') motivo = `[conta PRÉ-PAGA — ATPV-e RJ e cancelamento] ${motivo}`;
   if (!ADMIN_PHONE || Date.now() - dataCredAvisoEm < 3600 * 1000) return;
   dataCredAvisoEm = Date.now();
   sendWhatsApp(ADMIN_PHONE, `⚠️ *DataCred (ATPVe's e Consultas Novas)*\n${motivo}\n\nAs consultas da página estão recusando os clientes, sem cobrar, até isso ser resolvido.`).catch(() => {});
@@ -10965,20 +10980,20 @@ function limparDadosDataCred(v, prof = 0) {
 // Acompanha uma consulta até "concluida" ou "erro" (doc: 20–30 s entre as
 // voltas; os produtos daqui são de entrega imediata e concluíram em 15–46 s
 // no teste). Devolve o último JSON, ou null se o tempo acabar.
-async function acompanharDataCred(caminho, j, terminou, limiteMs = 300000) {
+async function acompanharDataCred(caminho, j, terminou, limiteMs = 300000, conta = 'padrao') {
   const t0 = Date.now();
   while (!terminou(j) && Date.now() - t0 < limiteMs) {
     await new Promise(r => setTimeout(r, 15000));
-    const r = await chamarDataCred(caminho);
+    const r = await chamarDataCred(caminho, { conta });
     if (r.json) j = r.json;
   }
   return terminou(j) ? j : null;
 }
 
 // Recusa de conta/chave vira 503 sem cobrar; o resto leva o texto deles.
-function erroDataCred(resp) {
-  if (resp.status === 402) { avisarAdminDataCred('Saldo insuficiente ou fatura vencida na DataCred (HTTP 402).'); return { status: 503, error: 'Serviço temporariamente indisponível. Nada foi cobrado — tente mais tarde.' }; }
-  if (resp.status === 401 || resp.status === 403) { avisarAdminDataCred(`Chave recusada ou produto não liberado (HTTP ${resp.status}): ${msgDataCred(resp.json)}`); return { status: 503, error: 'Serviço temporariamente indisponível. Nada foi cobrado — tente mais tarde.' }; }
+function erroDataCred(resp, conta = 'padrao') {
+  if (resp.status === 402) { avisarAdminDataCred(conta === 'pre' ? 'Saldo da conta pré-paga acabou — recarregue na DataCred (HTTP 402).' : 'Saldo insuficiente ou fatura vencida na DataCred (HTTP 402).', conta); return { status: 503, error: 'Serviço temporariamente indisponível. Nada foi cobrado — tente mais tarde.' }; }
+  if (resp.status === 401 || resp.status === 403) { avisarAdminDataCred(`Chave recusada ou produto não liberado (HTTP ${resp.status}): ${msgDataCred(resp.json)}`, conta); return { status: 503, error: 'Serviço temporariamente indisponível. Nada foi cobrado — tente mais tarde.' }; }
   if (resp.status === 429) return { status: 429, error: 'Muitas consultas ao mesmo tempo. Aguarde um minuto e tente de novo. Nada foi cobrado.' };
   if (resp.status >= 500) return { status: 502, error: 'A base não respondeu agora. Nada foi cobrado — tente de novo em instantes.' };
   return { status: resp.status === 404 ? 404 : 400, error: (msgDataCred(resp.json) || 'Consulta recusada.') + ' Nada foi cobrado.' };
@@ -11408,7 +11423,7 @@ async function enviarAnexosDataCred(emissaoId, anexos) {
   const form = new FormData();
   for (const a of anexos) form.append('arquivos', new Blob([Buffer.from(a.base64, 'base64')], { type: a.tipo }), a.nome);
   const r = await fetch(`${DATACRED_BASE_URL}/comunicados-venda/${emissaoId}/documentos`, {
-    method: 'POST', headers: { 'X-API-Key': DATACRED_API_KEY }, body: form, signal: AbortSignal.timeout(120000),
+    method: 'POST', headers: { 'X-API-Key': DATACRED_API_KEY_PADRAO }, body: form, signal: AbortSignal.timeout(120000),
   });
   const buf = Buffer.from(await r.arrayBuffer());
   let json = null;
@@ -11431,7 +11446,8 @@ function normalizarAnexosDataCred(lista) {
 // guarda e manda no WhatsApp; recusada na conferência → cancela sem cobrar (o
 // fornecedor estorna). Idempotente: finalizePendingQuery faz o claim.
 async function entregarAtpveDataCred(pend) {
-  const st = await chamarDataCred(`/comunicados-venda/${pend.emissao_id}`);
+  const conta = pend.conta || 'padrao';
+  const st = await chamarDataCred(`/comunicados-venda/${pend.emissao_id}`, { conta });
   const j = st.json;
   if (st.status !== 200 || !j) { console.error(`[${DATACRED_ATPVE_SERVICE_ID}] status ${pend.emissao_id}: HTTP ${st.status}`); return 'erro'; }
   const encerrar = async (motivo) => {
@@ -11455,7 +11471,7 @@ async function entregarAtpveDataCred(pend) {
     await pool.query('UPDATE datacred_pendentes SET verificado_em=NOW() WHERE emissao_id=$1', [pend.emissao_id]);
     return 'aguardando';
   }
-  const p = await chamarDataCred(`/comunicados-venda/${pend.emissao_id}/pdf`);
+  const p = await chamarDataCred(`/comunicados-venda/${pend.emissao_id}/pdf`, { conta });
   if (p.status !== 200 || p.buf.slice(0, 4).toString() !== '%PDF') { console.error(`[${DATACRED_ATPVE_SERVICE_ID}] PDF ${pend.emissao_id}: HTTP ${p.status}`); return 'erro'; }
   const fechou = await finalizePendingQuery(pend.query_id, pend.user_id, `Consulta: Emissão de ATPV-e — ${pend.placa}`);
   await pool.query('DELETE FROM datacred_pendentes WHERE emissao_id=$1', [pend.emissao_id]);
@@ -11493,20 +11509,20 @@ const datacredCancelFim = x => x?.cancelada === true || ['erro', 'concluida', 'c
 
 // Uma rodada. Com idExistente só pergunta a situação daquele pedido (mandar o
 // corpo de novo enquanto ele processa seria pedir o ato duas vezes).
-async function tentarCancelamentoDataCred(caminho, corpo, { idExistente = null, limiteMs = 300000 } = {}) {
+async function tentarCancelamentoDataCred(caminho, corpo, { idExistente = null, limiteMs = 300000, conta = 'padrao' } = {}) {
   let j, id = idExistente;
   if (idExistente) {
-    const st = await chamarDataCred(`/comunicados-venda/${idExistente}`);
-    if (st.status >= 300 || !st.json) return { id, erro: erroDataCred(st) };
+    const st = await chamarDataCred(`/comunicados-venda/${idExistente}`, { conta });
+    if (st.status >= 300 || !st.json) return { id, erro: erroDataCred(st, conta) };
     j = st.json;
   } else {
-    const r = await chamarDataCred(caminho, { method: 'POST', body: corpo });
-    if (r.status >= 300 || !r.json?.id) return { id: null, erro: erroDataCred(r) };
+    const r = await chamarDataCred(caminho, { method: 'POST', body: corpo, conta });
+    if (r.status >= 300 || !r.json?.id) return { id: null, erro: erroDataCred(r, conta) };
     id = r.json.id;
     // Conferido em 22/10/2026: o cancelamento avulso respondeu 200 já com o
     // resultado (cancelada:false, status "erro"). Se vier em processamento,
     // acompanha pelo id.
-    j = datacredCancelFim(r.json) ? r.json : await acompanharDataCred(`/comunicados-venda/${id}`, r.json, datacredCancelFim, limiteMs);
+    j = datacredCancelFim(r.json) ? r.json : await acompanharDataCred(`/comunicados-venda/${id}`, r.json, datacredCancelFim, limiteMs, conta);
   }
   if (!datacredCancelFim(j)) return { id, processando: true, erro: { status: 504, error: `O cancelamento (protocolo ${id}) ainda está em processamento na emissora. Nada foi cobrado até agora — o resultado chega no seu WhatsApp assim que ela responder.` } };
   if (j.cancelada !== true && j.status !== 'cancelada') {
@@ -11529,14 +11545,14 @@ async function comprovanteCancelamentoDataCred(service, corpo, id, j, log) {
 }
 
 // Grava a tentativa que não saiu (sem transação) e os dados para reenviar.
-async function registrarCancelamentoDataCred(userId, service, price, log, caminho, corpo, t, erro) {
+async function registrarCancelamentoDataCred(userId, service, price, log, caminho, corpo, t, erro, conta = 'padrao') {
   const q = await pool.query(
     `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, result_type, result_data)
      VALUES ($1,$2,$3,$4,$5,$6,'pdf',$7) RETURNING id`,
     [userId, service.id, service.name, JSON.stringify(log), t?.processando ? 'aguardando_pdf' : 'cancelado', price,
      JSON.stringify({ motivo: erro, emissao: t?.id ?? null })]);
-  await pool.query(`INSERT INTO datacred_cancelamentos (query_id, caminho, corpo, datacred_id, ultima_msg) VALUES ($1,$2,$3,$4,$5)`,
-    [q.rows[0].id, caminho, JSON.stringify(corpo), t?.id ?? null, erro]);
+  await pool.query(`INSERT INTO datacred_cancelamentos (query_id, caminho, corpo, datacred_id, ultima_msg, conta) VALUES ($1,$2,$3,$4,$5,$6)`,
+    [q.rows[0].id, caminho, JSON.stringify(corpo), t?.id ?? null, erro, conta]);
   return q.rows[0].id;
 }
 
@@ -11585,13 +11601,13 @@ async function recusarCancelamentoDataCred(queryId, t, avisar) {
 // Cron (carona no do CRLV): pergunta pelos que ficaram processando.
 async function conferirCancelamentosDataCred() {
   const r = await pool.query(
-    `SELECT d.query_id, d.corpo, d.datacred_id FROM datacred_cancelamentos d JOIN queries q ON q.id = d.query_id
+    `SELECT d.query_id, d.corpo, d.datacred_id, d.conta FROM datacred_cancelamentos d JOIN queries q ON q.id = d.query_id
       WHERE q.status='aguardando_pdf' AND d.datacred_id IS NOT NULL
         AND (d.em_tentativa_ate IS NULL OR d.em_tentativa_ate < NOW())
       ORDER BY d.atualizado_em LIMIT 20`);
   const resumo = { cancelamentos_confirmados: 0, cancelamentos_recusados: 0 };
   for (const row of r.rows) {
-    const t = await tentarCancelamentoDataCred(null, null, { idExistente: row.datacred_id }).catch(() => null);
+    const t = await tentarCancelamentoDataCred(null, null, { idExistente: row.datacred_id, conta: row.conta }).catch(() => null);
     if (!t) continue;
     if (t.j) { if (await entregarCancelamentoDataCred(row.query_id, t, row.corpo)) resumo.cancelamentos_confirmados++; }
     else if (t.processando || t.erro.status >= 500) await pool.query('UPDATE datacred_cancelamentos SET atualizado_em=NOW() WHERE query_id=$1', [row.query_id]);
@@ -14258,10 +14274,12 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       // Sem os anexos (megabytes de base64) e com documentos mascarados.
       const paramsLog = { placa: corpo.placa, uf: corpo.uf, vendedor: maskDocDisplay(corpo.vendedor_documento), comprador: maskDocDisplay(corpo.comprador_documento), anexos: anexos.length };
       let emissao;
+      // RJ vai para a conta pré-paga a partir das 00:01 de 15/12/2026; o resto, na de sempre.
+      const contaEmissao = corpo.uf === 'RJ' ? contaDataCredRJ() : 'padrao';
       try {
         acomp.chamouFornecedor = true;
-        const r = await chamarDataCred('/comunicados-venda', { method: 'POST', body: corpo });
-        if (r.status >= 300 || !r.json?.id) { const e = erroDataCred(r); return res.status(e.status).json({ error: e.error }); }
+        const r = await chamarDataCred('/comunicados-venda', { method: 'POST', body: corpo, conta: contaEmissao });
+        if (r.status >= 300 || !r.json?.id) { const e = erroDataCred(r, contaEmissao); return res.status(e.status).json({ error: e.error }); }
         emissao = r.json;
         if (emissao.aguardando_documentos === true) {
           const up = await enviarAnexosDataCred(emissao.id, anexos);
@@ -14282,7 +14300,8 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       const jaExiste = await pool.query(
         `SELECT id, user_id, status FROM queries
           WHERE service_id=$1 AND status IN ('aguardando_pdf','success') AND result_data ~ ('"emissao":' || $2 || '[,}]')
-          ORDER BY id LIMIT 1`, [serviceId, String(emissao.id)]);
+          AND (result_data LIKE '%"conta":"pre"%') = $3
+          ORDER BY id LIMIT 1`, [serviceId, String(emissao.id), contaEmissao === 'pre']);
       if (jaExiste.rows[0]) {
         const q = jaExiste.rows[0];
         if (q.user_id !== userId)
@@ -14297,14 +14316,14 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       const qRow = await pool.query(
         `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, result_type, result_data)
          VALUES ($1,$2,$3,$4,'aguardando_pdf',$5,'pdf',$6) RETURNING id`,
-        [userId, serviceId, service.name, JSON.stringify(paramsLog), precoUf, JSON.stringify({ emissao: emissao.id, placa: corpo.placa })]
+        [userId, serviceId, service.name, JSON.stringify(paramsLog), precoUf, JSON.stringify({ emissao: emissao.id, placa: corpo.placa, ...(contaEmissao === 'pre' ? { conta: 'pre' } : {}) })]
       );
       acomp.chamouFornecedor = false;   // o pedido já existe: recusa daqui em diante é dele, não falha para reenviar
-      const pend = { emissao_id: emissao.id, query_id: qRow.rows[0].id, user_id: userId, phone: user.phone || null, placa: corpo.placa, created_at: new Date() };
+      const pend = { emissao_id: emissao.id, query_id: qRow.rows[0].id, user_id: userId, phone: user.phone || null, placa: corpo.placa, created_at: new Date(), conta: contaEmissao };
       await pool.query(
-        `INSERT INTO datacred_pendentes (emissao_id, query_id, user_id, phone, placa) VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (emissao_id) DO UPDATE SET query_id=EXCLUDED.query_id, created_at=NOW()`,
-        [pend.emissao_id, pend.query_id, userId, pend.phone, pend.placa]
+        `INSERT INTO datacred_pendentes (emissao_id, query_id, user_id, phone, placa, conta) VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (emissao_id) DO UPDATE SET query_id=EXCLUDED.query_id, created_at=NOW(), conta=EXCLUDED.conta`,
+        [pend.emissao_id, pend.query_id, userId, pend.phone, pend.placa, contaEmissao]
       );
       await notifyAdminNewQuery(user, service, precoUf, paramsLog);
       // UF automática (RJ): a emissora costuma devolver em segundos.
@@ -14383,8 +14402,10 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
             corpo = { confirmar: true, placa, ...(protocolo ? { protocolo } : {}), ...(renavam ? { renavam } : {}), ...(duda ? { numero_duda: duda } : {}) };
             log = { placa, protocolo: protocolo || undefined };
           }
-          cancel = { caminho, corpo, log };
-          cancel.t = await tentarCancelamentoDataCred(caminho, corpo);
+          // Cancelamento de ATPV-e é só RJ: conta pré-paga a partir de 15/12/2026 00:01.
+          const contaCancel = s.entrada === 'cancelar_atpve' ? contaDataCredRJ() : 'padrao';
+          cancel = { caminho, corpo, log, conta: contaCancel };
+          cancel.t = await tentarCancelamentoDataCred(caminho, corpo, { conta: contaCancel });
           entregue = cancel.t.j
             ? { pdf: await comprovanteCancelamentoDataCred(service, corpo, cancel.t.id, cancel.t.j, log), rotulo: placa, log }
             : cancel.t.erro;
@@ -14436,7 +14457,7 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
         // pelo WhatsApp; a recusa também vai, para o cliente e para o dono, e
         // o pedido fica gravado para o "Tentar novamente" do admin.
         if (cancel) {
-          const qid = await registrarCancelamentoDataCred(userId, service, price, cancel.log, cancel.caminho, cancel.corpo, cancel.t, entregue.error)
+          const qid = await registrarCancelamentoDataCred(userId, service, price, cancel.log, cancel.caminho, cancel.corpo, cancel.t, entregue.error, cancel.conta)
             .catch(e => { console.error(`[${serviceId}] registrar cancelamento:`, e.message); return null; });
           const pedido = qid ? `\n🧾 Pedido #${qid}` : '';
           if (user.phone) await sendWhatsApp(user.phone, `${cancel.t?.processando ? '⏳' : '❌'} *${service.name}*\n🔎 ${placa}\n\n${entregue.error}`).catch(() => {});
@@ -24600,7 +24621,7 @@ app.post('/api/admin/novas-pedidos/:id/verificar', requireAuth, requireSuperAdmi
     const resultado = await entregarAtpveDataCred(pr.rows[0]);
     let situacao = '';
     if (resultado === 'aguardando') {
-      const st = await chamarDataCred(`/comunicados-venda/${pr.rows[0].emissao_id}`).catch(() => null);
+      const st = await chamarDataCred(`/comunicados-venda/${pr.rows[0].emissao_id}`, { conta: pr.rows[0].conta }).catch(() => null);
       const j = st?.json || {};
       situacao = [j.status, j.manual ? 'conferência manual' : '', j.aguardando_documentos ? 'aguardando documentos' : ''].filter(Boolean).join(' · ');
     }
@@ -24755,7 +24776,7 @@ app.post('/api/admin/novas-pedidos/:id/tentar-cancelamento', requireAuth, requir
 
     let t = null;
     if (q.status === 'aguardando_pdf' && d.datacred_id) {
-      t = await tentarCancelamentoDataCred(null, null, { idExistente: d.datacred_id });
+      t = await tentarCancelamentoDataCred(null, null, { idExistente: d.datacred_id, conta: d.conta });
       if (t.processando || (!t.j && t.erro.status >= 500))
         return res.json({ success: true, confirmado: false, motivo: `Ainda em processamento na emissora (protocolo ${d.datacred_id}) — não reenviei para não pedir o cancelamento duas vezes. O sistema confere sozinho a cada 15 minutos.` });
     }
@@ -24763,7 +24784,7 @@ app.post('/api/admin/novas-pedidos/:id/tentar-cancelamento', requireAuth, requir
       const ur = await pool.query('SELECT id, credits, active, pos_pago, pos_pago_limite FROM users WHERE id=$1', [q.user_id]);
       const bloqueio = await bloqueioPagamentoConsulta(q.user_id, ur.rows[0], parseFloat(q.amount), 'dcr-cancelamento-atpve');
       if (bloqueio) return res.status(400).json({ error: `O cliente não pode ser cobrado agora: ${bloqueio.body.error}` });
-      t = await tentarCancelamentoDataCred(d.caminho, d.corpo, { limiteMs: 90000 });
+      t = await tentarCancelamentoDataCred(d.caminho, d.corpo, { limiteMs: 90000, conta: d.conta });
       await pool.query('UPDATE datacred_cancelamentos SET tentativas = tentativas + 1, datacred_id = COALESCE($2, datacred_id), atualizado_em = NOW() WHERE query_id=$1', [q.id, t.id]);
     }
     if (t.j) {
