@@ -11533,7 +11533,7 @@ async function runDataCredPendingCheck() {
 // cancelamento confirmado desde então. Custos = catálogo da conta (GET /produtos,
 // 14/12/2026). Abaixo de alerta_abaixo (padrão R$ 200,00) o ADMIN_PHONE é avisado
 // uma vez; o aviso rearma quando o admin informa saldo novo.
-const DATACRED_PRE_CUSTOS = { atpve: 20.00, cancelamento: 100.00 };
+const DATACRED_PRE_CUSTOS = { atpve: 29.90, cancelamento: 100.00 };   // ATPV-e: R$ 29,90 informado pelo dono em 14/12/2026 (o /produtos da conta mostrava 20,00)
 
 async function saldoDataCredPre() {
   await pool.query(`INSERT INTO datacred_pre_saldo (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
