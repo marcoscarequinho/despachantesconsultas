@@ -2560,6 +2560,30 @@ async function initDB() {
   // Conta DataCred em que o pedido nasceu ('padrao' | 'pre'), ver DATACRED_PRE_API_KEY.
   await pool.query(`ALTER TABLE datacred_pendentes ADD COLUMN IF NOT EXISTS conta TEXT NOT NULL DEFAULT 'padrao'`);
   await pool.query(`ALTER TABLE datacred_cancelamentos ADD COLUMN IF NOT EXISTS conta TEXT NOT NULL DEFAULT 'padrao'`);
+  // Saldo ESTIMADO da conta pré-paga: saldo informado pelo admin menos o custo de cada
+  // ATPV-e entregue / cancelamento confirmado desde então (ver saldoDataCredPre).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS datacred_pre_consumo (
+      id         SERIAL PRIMARY KEY,
+      tipo       VARCHAR(20) NOT NULL,
+      ref_id     INTEGER NOT NULL,
+      placa      VARCHAR(10),
+      custo      NUMERIC(10,2) NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      UNIQUE (tipo, ref_id)
+    );
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS datacred_pre_saldo (
+      id                INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+      saldo_base        NUMERIC(12,2) NOT NULL DEFAULT 0,
+      base_em           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      informado         BOOLEAN NOT NULL DEFAULT false,
+      alerta_abaixo     NUMERIC(12,2) NOT NULL DEFAULT 200,
+      alerta_enviado_em TIMESTAMPTZ,
+      sem_saldo_em      TIMESTAMPTZ
+    );
+  `);
   // Emissão/consulta da página Consultas Novas que falhou no fornecedor: os
   // params como o cliente enviou (anexos inclusos) para o "Tentar novamente"
   // do admin rodar de novo pelo fluxo normal. Ver registrarFalhaNova.
@@ -10992,6 +11016,8 @@ async function acompanharDataCred(caminho, j, terminou, limiteMs = 300000, conta
 
 // Recusa de conta/chave vira 503 sem cobrar; o resto leva o texto deles.
 function erroDataCred(resp, conta = 'padrao') {
+  if (resp.status === 402 && conta === 'pre')
+    pool.query(`INSERT INTO datacred_pre_saldo (id, sem_saldo_em) VALUES (1, NOW()) ON CONFLICT (id) DO UPDATE SET sem_saldo_em = COALESCE(datacred_pre_saldo.sem_saldo_em, NOW())`).catch(() => {});
   if (resp.status === 402) { avisarAdminDataCred(conta === 'pre' ? 'Saldo da conta pré-paga acabou — recarregue na DataCred (HTTP 402).' : 'Saldo insuficiente ou fatura vencida na DataCred (HTTP 402).', conta); return { status: 503, error: 'Serviço temporariamente indisponível. Nada foi cobrado — tente mais tarde.' }; }
   if (resp.status === 401 || resp.status === 403) { avisarAdminDataCred(`Chave recusada ou produto não liberado (HTTP ${resp.status}): ${msgDataCred(resp.json)}`, conta); return { status: 503, error: 'Serviço temporariamente indisponível. Nada foi cobrado — tente mais tarde.' }; }
   if (resp.status === 429) return { status: 429, error: 'Muitas consultas ao mesmo tempo. Aguarde um minuto e tente de novo. Nada foi cobrado.' };
@@ -11473,6 +11499,8 @@ async function entregarAtpveDataCred(pend) {
   }
   const p = await chamarDataCred(`/comunicados-venda/${pend.emissao_id}/pdf`, { conta });
   if (p.status !== 200 || p.buf.slice(0, 4).toString() !== '%PDF') { console.error(`[${DATACRED_ATPVE_SERVICE_ID}] PDF ${pend.emissao_id}: HTTP ${p.status}`); return 'erro'; }
+  // A DataCred só cobra de nós com o ATPV-e pronto (recusa estorna): é aqui que o saldo da conta pré-paga cai.
+  if (conta === 'pre') await registrarConsumoDataCredPre('atpve', pend.emissao_id, pend.placa);
   const fechou = await finalizePendingQuery(pend.query_id, pend.user_id, `Consulta: Emissão de ATPV-e — ${pend.placa}`);
   await pool.query('DELETE FROM datacred_pendentes WHERE emissao_id=$1', [pend.emissao_id]);
   if (!fechou) return 'ja-entregue';
@@ -11497,6 +11525,46 @@ async function runDataCredPendingCheck() {
   }
   const c = await conferirCancelamentosDataCred().catch(e => { console.error('[datacred] cancelamentos:', e.message); return {}; });
   return { verificadas: r.rows.length, ...resumo, ...c };
+}
+
+// ── Saldo da conta DataCred pré-paga (admin → Saldo DataCred pré-pago) ───────
+// A API não tem rota de saldo, então ele é ESTIMADO como o da Consultas Fácil:
+// o saldo que o admin informa menos o custo de cada ATPV-e RJ entregue e de cada
+// cancelamento confirmado desde então. Custos = catálogo da conta (GET /produtos,
+// 14/12/2026). Abaixo de alerta_abaixo (padrão R$ 200,00) o ADMIN_PHONE é avisado
+// uma vez; o aviso rearma quando o admin informa saldo novo.
+const DATACRED_PRE_CUSTOS = { atpve: 20.00, cancelamento: 100.00 };
+
+async function saldoDataCredPre() {
+  await pool.query(`INSERT INTO datacred_pre_saldo (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+  const { rows: [s] } = await pool.query(`SELECT * FROM datacred_pre_saldo WHERE id = 1`);
+  const { rows: [c] } = await pool.query(
+    `SELECT COALESCE(SUM(custo),0)::float AS gasto, COUNT(*)::int AS n FROM datacred_pre_consumo WHERE created_at >= $1`, [s.base_em]);
+  return {
+    informado: s.informado, saldoBase: Number(s.saldo_base), baseEm: s.base_em,
+    gastoDesdeBase: c.gasto, consultasDesdeBase: c.n,
+    saldoEstimado: Math.round((Number(s.saldo_base) - c.gasto) * 100) / 100,
+    alertaAbaixo: Number(s.alerta_abaixo), alertaEnviadoEm: s.alerta_enviado_em, semSaldoEm: s.sem_saldo_em,
+  };
+}
+
+async function verificarAlertaDataCredPre() {
+  const s = await saldoDataCredPre();
+  // Sem saldo informado o número não significa nada: não avisa.
+  if (!s.informado || s.saldoEstimado >= s.alertaAbaixo || s.alertaEnviadoEm) return;
+  const marcou = await pool.query(`UPDATE datacred_pre_saldo SET alerta_enviado_em = NOW() WHERE id = 1 AND alerta_enviado_em IS NULL RETURNING id`);
+  if (marcou.rowCount && ADMIN_PHONE)
+    await sendWhatsApp(ADMIN_PHONE, `⚠️ *Saldo DataCred pré-pago baixo*\nSaldo estimado: ${fmtMoneyBRL(s.saldoEstimado)} (alerta abaixo de ${fmtMoneyBRL(s.alertaAbaixo)}).\n\nA conta atende o ATPV-e do RJ e o cancelamento de ATPV-e. Recarregue na DataCred e informe o saldo novo no admin, em *Saldo DataCred pré-pago*.`, { marca: false }).catch(() => {});
+}
+
+// Idempotente por (tipo, id da DataCred): a entrega e o cancelamento podem ser conferidos várias vezes.
+async function registrarConsumoDataCredPre(tipo, refId, placa) {
+  try {
+    const ins = await pool.query(
+      `INSERT INTO datacred_pre_consumo (tipo, ref_id, placa, custo) VALUES ($1,$2,$3,$4) ON CONFLICT (tipo, ref_id) DO NOTHING RETURNING id`,
+      [tipo, refId, String(placa || '').toUpperCase().slice(0, 10), DATACRED_PRE_CUSTOS[tipo]]);
+    if (ins.rowCount) await verificarAlertaDataCredPre();
+  } catch (e) { console.error('[datacred-pre] erro ao registrar consumo:', e.message); }
 }
 
 // ── Cancelamentos (DataCred) que não saem na hora ────────────────────────────
@@ -11532,6 +11600,7 @@ async function tentarCancelamentoDataCred(caminho, corpo, { idExistente = null, 
     const texto = /^\s*service unavailable\s*$/i.test(msg) ? 'O sistema do Detran/emissora está fora do ar no momento — tente novamente mais tarde.' : (msg || 'A emissora não confirmou o cancelamento.');
     return { id, erro: { status: 422, error: texto.replace(/\.?\s*$/, '.') + ' Nada foi cobrado.' } };
   }
+  if (conta === 'pre' && id) await registrarConsumoDataCredPre('cancelamento', id, corpo?.placa || j.placa || '');
   return { id, j };
 }
 
@@ -23282,6 +23351,47 @@ app.post('/api/admin/consultasfacil/saldo', requireAuth, requireSuperAdmin, asyn
     res.json({ ok: true, saldo: await saldoConsultaFacil() });
   } catch (e) {
     console.error('[admin/consultasfacil/saldo] erro:', e.message);
+    res.status(500).json({ error: 'Erro ao salvar.' });
+  }
+});
+
+// Admin → Saldo DataCred pré-pago (conta usada só no ATPV-e RJ e no cancelamento).
+app.get('/api/admin/dcrpre', requireAuth, requireSuperAdmin, async (req, res) => {
+  try {
+    const saldo = await saldoDataCredPre();
+    const dia = "date_trunc('day', NOW() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'";
+    const mes = "date_trunc('month', NOW() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'";
+    const { rows: [p] } = await pool.query(`
+      SELECT COALESCE(SUM(custo) FILTER (WHERE created_at >= ${dia}),0)::float AS hoje, COUNT(*) FILTER (WHERE created_at >= ${dia})::int AS hoje_n,
+             COALESCE(SUM(custo) FILTER (WHERE created_at >= ${mes}),0)::float AS mes, COUNT(*) FILTER (WHERE created_at >= ${mes})::int AS mes_n
+        FROM datacred_pre_consumo`);
+    const { rows: consumo } = await pool.query(`SELECT id, tipo, ref_id, placa, custo::float AS custo, created_at FROM datacred_pre_consumo ORDER BY created_at DESC LIMIT 50`);
+    res.json({ saldo, hoje: p.hoje, hojeN: p.hoje_n, mes: p.mes, mesN: p.mes_n, consumo, custos: DATACRED_PRE_CUSTOS,
+      chaveConfigurada: !!DATACRED_PRE_API_KEY, inicio: new Date(DATACRED_PRE_INICIO).toISOString(), ativa: contaDataCredRJ() === 'pre' });
+  } catch (e) {
+    console.error('[admin/dcrpre] erro:', e.message);
+    res.status(500).json({ error: 'Erro ao carregar o saldo da DataCred pré-paga.' });
+  }
+});
+
+// Informar saldo rearma os avisos; mudar o alerta rearma o de saldo baixo. Saldo
+// novo já abaixo do alerta avisa na hora.
+app.post('/api/admin/dcrpre/saldo', requireAuth, requireSuperAdmin, async (req, res) => {
+  const num = v => (v === undefined || v === null || v === '') ? null : Number(String(v).replace(',', '.'));
+  const saldo = num(req.body?.saldo), alerta = num(req.body?.alertaAbaixo);
+  if (saldo !== null && (!Number.isFinite(saldo) || saldo < 0 || saldo > 1e7)) return res.status(400).json({ error: 'Saldo inválido.' });
+  if (alerta !== null && (!Number.isFinite(alerta) || alerta < 0 || alerta > 1e6)) return res.status(400).json({ error: 'Valor do alerta inválido.' });
+  if (saldo === null && alerta === null) return res.status(400).json({ error: 'Informe o saldo ou o valor do alerta.' });
+  try {
+    await pool.query(`INSERT INTO datacred_pre_saldo (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+    if (saldo !== null)
+      await pool.query(`UPDATE datacred_pre_saldo SET saldo_base = $1, base_em = NOW(), informado = true, alerta_enviado_em = NULL, sem_saldo_em = NULL WHERE id = 1`, [saldo]);
+    if (alerta !== null)
+      await pool.query(`UPDATE datacred_pre_saldo SET alerta_enviado_em = CASE WHEN alerta_abaixo = $1 THEN alerta_enviado_em END, alerta_abaixo = $1 WHERE id = 1`, [alerta]);
+    await verificarAlertaDataCredPre();
+    res.json({ ok: true, saldo: await saldoDataCredPre() });
+  } catch (e) {
+    console.error('[admin/dcrpre/saldo] erro:', e.message);
     res.status(500).json({ error: 'Erro ao salvar.' });
   }
 });
