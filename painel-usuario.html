@@ -6482,7 +6482,7 @@ async function submitQuery(e) {
   // Consultas cobertas pelo "Pague apenas esta consulta": pop-up com as três
   // saídas (saldo / recarga PIX / pagar só esta). Só a escolha "saldo" segue o
   // fluxo de sempre; "pix" gera o QR e roda a consulta depois do pagamento.
-  if (selectedSvc.pagaPorConsulta && !editingComunicacaoVendaQueryId) {
+  if (selectedSvc.pagaPorConsulta && !(selectedSvc.pagaPorConsultaSemUf || []).includes(String(params.uf || '').toUpperCase()) && !editingComunicacaoVendaQueryId) {
     // Só PIX na hora (ATPVe Rio v2): vai direto ao QR Code/copia e cola, sem pedir saldo.
     if (selectedSvc.soPix) { await pagarSomenteEstaConsulta(selectedSvc, params); return; }
     const escolha = await escolherPagamentoConsulta(selectedSvc, params);

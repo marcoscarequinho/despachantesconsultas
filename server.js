@@ -5208,7 +5208,7 @@ app.get('/api/services', requireAuth, async (req, res) => {
         // Serviço de grupo gratuito ignora o preço fixo por usuário (catalogPrice
         // devolve 0) — é a mesma regra aplicada na cobrança em getUserServicePrice.
         price: isFreeService(s) ? 0 : (overrides[s.id] ?? (tab && tab.vendaDe(s)) ?? catalogPrice(s)),
-      }).map(o => (o.price === null || !(pagaAvulso || soPrePago(o.id)) || !pagueConsultaAtivo(o)) ? o : { ...o, pagaPorConsulta: true, ...(ehSoPix(o) ? { soPix: true } : {}) })
+      }).map(o => (o.price === null || !(pagaAvulso || soPrePago(o.id)) || !pagueConsultaAtivo(o)) ? o : { ...o, pagaPorConsulta: true, ...(PAGUE_CONSULTA_SEM_UF[o.id] ? { pagaPorConsultaSemUf: PAGUE_CONSULTA_SEM_UF[o.id] } : {}), ...(ehSoPix(o) ? { soPix: true } : {}) })
         // ATPV-e e cancelamento no pós-pago: só saldo pré-pago (o painel avisa e mostra a recarga).
         .map(o => (!pagaAvulso && soPrePago(o.id)) ? { ...o, soPrePago: true } : o),
       consultaNaoLiberadaMsg: liberadas ? CONSULTA_FORA_DO_PARCEIRO_MSG : undefined,
@@ -21129,18 +21129,21 @@ const PAGUE_CONSULTA_FASE_TESTE = new Set(['consultar-crlv-rj']);
 // Cancelamento de ATPV-e fora de vez, antes e depois do 15/12 (dono, 27/11/2026):
 // é instável, precisa de várias tentativas, e PIX na hora com reembolso a cada
 // falha ficou insustentável. Segue só por saldo/fatura.
-// A emissão de ATPV-e (dcr-atpve, ATPVe Rio) entrou na mesma regra em 14/12/2026 (dono, pedido de dias antes): só saldo/fatura.
-const PAGUE_CONSULTA_NUNCA = new Set(['dcr-cancelamento-atpve', DATACRED_ATPVE_SERVICE_ID]);
+const PAGUE_CONSULTA_NUNCA = new Set(['dcr-cancelamento-atpve']);
+// ATPVe Rio (emissão de ATPV-e do RJ): só saldo/fatura (dono, 14/12/2026, pedido de dias antes). As outras UFs da
+// mesma emissão (dcr-atpve) seguem o padrão novo, com Pague apenas esta consulta a partir de 15/12/2026.
+const PAGUE_CONSULTA_SEM_UF = { [DATACRED_ATPVE_SERVICE_ID]: ['RJ'] };
 // CRLV-e agendado (entrega horas depois, a consulta fica pendente): fora do pagamento avulso (dono, 23/11/2026).
 const ehConsultaAgendada = svc => svc.group === 'CRLV-e Agendado' || /^(crlv-agendado-|dcr-crlv-ag-)/.test(svc.id) || svc.id === 'dc-crlve-rs-v2';
 // ATPVe Rio v2 (24/11/2026, dono): só por PIX na hora — nunca saldo nem fatura — e
 // desde já, sem esperar o 15/12/2026. Se o ATPV-e não sair, o PIX é devolvido.
 // A ATPVe com Comunicação de Venda (agendada) também, desde 26/11/2026.
 const ehSoPix = svc => svc?.id === CRDD_ATPVE_SERVICE_ID || (ATPVE_AGENDADA_ATIVA && svc?.id === ATPVE_AGENDADA_SERVICE_ID);
-function pagueConsultaAtivo(service) {
+function pagueConsultaAtivo(service, params) {
   if (!service || service.unavailable || service.soWhats || service.soWhatsAviso || isFreeService(service) || ehConsultaAgendada(service)) return false;
   // Cobrada só na transmissão (saldo/fatura): PIX antes do Inserir cobraria sem entrega.
   if (service.id === 'inserir-comunicacao-venda' || PAGUE_CONSULTA_NUNCA.has(service.id)) return false;
+  if (PAGUE_CONSULTA_SEM_UF[service.id]?.includes(String(params?.uf || '').toUpperCase())) return false;
   if (ehSoPix(service)) return true;
   if (Date.now() >= PAGUE_CONSULTA_INICIO_GERAL) return true;
   return PAGUE_CONSULTA_FASE_TESTE.has(service.id);
@@ -21360,7 +21363,7 @@ app.post('/api/consulta-pix', requireAuth, bloquearApiPagamento, async (req, res
     const { serviceId, params } = req.body || {};
     const service = SERVICES.find(s => s.id === serviceId);
     if (!service) return res.status(400).json({ error: 'Serviço inválido.' });
-    if (!pagueConsultaAtivo(service))
+    if (!pagueConsultaAtivo(service, params))
       return res.status(400).json({ error: 'Esta consulta não aceita o pagamento avulso por PIX. Use o saldo ou faça uma recarga.' });
     if (!params || typeof params !== 'object' || Array.isArray(params))
       return res.status(400).json({ error: 'Dados da consulta ausentes.' });
