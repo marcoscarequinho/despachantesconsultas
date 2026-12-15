@@ -1524,8 +1524,6 @@ const SERVICES = [
   { id:'consultar-historico-proprietario',name:'Histórico de Proprietários',   group:'Débitos e Documentação', basePrice:9.99,  inputType:'placa',        icon:'👥' },
   { id:'renajud',                         name:'RENAJUD',                      group:'Débitos e Documentação', basePrice:9.50,  inputType:'placa',        icon:'⚖️' },
   { id:'consultar-atpve',                 name:'Reemissão ATPV-e (Chassi)',    group:'Débitos e Documentação', basePrice:13.50, inputType:'chassi',        icon:'📄' },
-  // Reemissão ATPVe v2 (Placa Fácil, servico "Reemissao Atpve", placa + renavam), R$ 16,00 fixo (dono, 04/12/2026).
-  { id:'reemissao-atpve-v2',             name:'Reemissão ATPVe v2',           group:'Débitos e Documentação', basePrice:16.00, noMarkup:true, inputType:'placa_renavam', icon:'📄' },
   { id:'consultar-atpve-v1',             name:'Reemissão ATPV-e (Placa)',    group:'Débitos e Documentação', basePrice:13.50, inputType:'placa_renavam', icon:'📄' },
   // Preço reajustado (era R$25,00 base / R$35,00 final, depois R$99,00): a
   // consulta encadeia mais TRÊS consultas pagas (Proprietário Atual v2 via
@@ -13573,47 +13571,6 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
 
       await notifyAdminNewQuery(user, service, price, { placa });
       const nomeArq = `crlv-rj-reemissao-v3-${placa}.pdf`;
-      if (user.phone)
-        await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
-      res.setHeader('Content-Type', 'application/pdf');
-      res.setHeader('Content-Disposition', `attachment; filename="${nomeArq}"`);
-      return res.send(pdfBuf);
-    }
-
-    // ── Reemissão ATPVe v2 — Placa Fácil, servico "Reemissao Atpve" (placa + renavam) ──
-    // Mesmo POST do CRLV 2 Rio V3 (consultarCrlvRjPlacaFacil, que aceita PDF em bytes,
-    // pdf_base64 ou arquivo_url). Só cobra com o PDF em mãos. Formato de sucesso ainda não visto.
-    if (serviceId === 'reemissao-atpve-v2') {
-      const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
-      const renavam = String(params?.renavam || '').replace(/\D/g, '');
-      if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
-        return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
-      if (renavam.length < 9 || renavam.length > 11)
-        return res.status(400).json({ error: 'Renavam inválido (9 a 11 dígitos).' });
-
-      const cons = await consultarCrlvRjPlacaFacil(placa, service.name,
-        { servico: 'Reemissao Atpve', extra: { renavam: renavam.padStart(11, '0') }, alvo: 'o ATPV-e' });
-      if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
-      const { pdfBuf } = cons;
-
-      await debitarConsulta(userId, price);
-      const txRow = await pool.query(
-        `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
-        [userId, price, `Consulta: ${service.name} — ${placa}`]
-      );
-      const qRow = await pool.query(
-        `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, transaction_id, result_type)
-         VALUES ($1,$2,$3,$4,'success',$5,$6,'pdf') RETURNING id`,
-        [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
-      );
-      const token = crypto.randomBytes(32).toString('hex');
-      await pool.query(
-        `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
-        [qRow.rows[0].id, userId, token, pdfBuf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
-      ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
-
-      await notifyAdminNewQuery(user, service, price, { placa });
-      const nomeArq = `mcdespachadoria-reemissao-atpve-v2-${placa}.pdf`;
       if (user.phone)
         await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
       res.setHeader('Content-Type', 'application/pdf');
