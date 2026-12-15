@@ -5368,6 +5368,7 @@ app.get('/api/queries', requireAuth, async (req, res) => {
         row.result_type = 'pdf';
         row.pdf_token   = cached.token;
         row.pdf_expires = cached.expiresAt;
+        if (!meta._transmitido) await enviarComunicacaoVendaWhats(row.id, req.user.id, params);
       } catch (e) {
         console.error(`Erro ao sincronizar comunicação de venda [query ${row.id}]:`, e.message);
       }
@@ -10164,6 +10165,27 @@ async function cacheComunicacaoVendaPdf(queryId, userId, params, meta = null) {
   return { token, expiresAt };
 }
 
+// Manda o comprovante da Comunicação de Venda por WhatsApp (dono, 15/12/2026: só ia
+// pelo painel). Chamado uma vez, na transmissão confirmada (botão ou sincronização).
+// Best effort: nunca quebra a transmissão. Devolve true se o WhatsApp aceitou.
+async function enviarComunicacaoVendaWhats(queryId, userId, params) {
+  try {
+    const u = await pool.query('SELECT phone FROM users WHERE id=$1', [userId]);
+    const phone = u.rows[0]?.phone;
+    if (!phone) return false;
+    const pr = await pool.query(
+      `SELECT pdf_data FROM pdf_cache WHERE query_id=$1 AND expires_at > NOW() ORDER BY id DESC LIMIT 1`, [queryId]);
+    if (!pr.rows.length) return false;
+    const placa = String(params?.veiculo?.placa || '').toUpperCase();
+    return await sendWhatsAppPdf(phone, Buffer.from(pr.rows[0].pdf_data, 'base64'),
+      `${MC_ARQUIVO_PREFIXO}-comunicacao-venda-${placa || queryId}.pdf`,
+      `✅ *Comunicação de Venda registrada!*\n🔤 Placa: ${placa}\n\nDocumento gerado pela MC Despachadoria.`).catch(() => false);
+  } catch (e) {
+    console.error('Erro ao enviar comunicação de venda por WhatsApp:', e.message);
+    return false;
+  }
+}
+
 // Monta e valida o payload de Comunicação de Venda a partir dos params do
 // formulário — extraído para função reutilizável entre o Inserir (POST
 // /comunicacao-venda) e o Alterar (POST /comunicacao-venda/salvar/:id, mesmo
@@ -10373,6 +10395,7 @@ app.post('/api/queries/:id/comunicacao-venda-transmitir', requireAuth, async (re
       let params = {};
       try { params = JSON.parse(qr.rows[0].params || '{}'); } catch {}
       await cacheComunicacaoVendaPdf(qr.rows[0].id, req.user.id, params);
+      await enviarComunicacaoVendaWhats(qr.rows[0].id, req.user.id, params);
     } catch (e) {
       console.error('Erro ao gerar/cachear PDF da comunicação de venda transmitida:', e.message);
     }
@@ -16741,6 +16764,13 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
           const fileName = nomeArquivoVistocar(serviceId, placa || 'doc')
             || `${serviceId}-${placa || 'doc'}.pdf`;
           await sendWhatsAppPdf(user.phone, pdfToSend, fileName, caption).catch(() => {});
+        }
+        // Reemissões de ATPV-e (Chassi, Placa e com Comunicação de Venda): dono, 15/12/2026.
+        if (['consultar-atpve', 'consultar-atpve-v1', 'consultar-Numero-ATPVE'].includes(serviceId) && user.phone) {
+          const placa = (params?.placa || '').toUpperCase();
+          const ref = placa ? `🔤 Placa: ${placa}` : `🔤 Chassi: ${String(params?.chassi || '').toUpperCase()}`;
+          const caption = `✅ *${service.name} pronto!*\n${ref}\n\nDocumento gerado pela MC Despachadoria.`;
+          await sendWhatsAppPdf(user.phone, pdfToSend, `${MC_ARQUIVO_PREFIXO}-reemissao-atpve-${placa || serviceId}.pdf`, caption).catch(() => {});
         }
         if (serviceId === NUMERO_ATPVE_BRASIL_SERVICE_ID && user.phone) {
           const placa = (params?.placa || '').toUpperCase();
