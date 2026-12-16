@@ -472,3 +472,7 @@ Vitrine que reúne num lugar só os CRLV-e que **não saem na hora** (DF, ES, PB
 ### Número do CRV v3 (Placa Fácil, 16/12/2026)
 
 `numero-crv-v3` (grupo CRV, **R$ 10,00 fixo**, só placa): POST `{ servico:"Numero do CRV", placa }` em `facilplacaa.com.br`, PDF montado do JSON (`buildNumeroCrvV3PdfBuffer`): número e via do CRV, veículo, nome e documento do proprietário. `crv.codigo` e endereços ficam de fora de propósito (são vendidos à parte). Só cobra com o número na mão. **Sucesso real ainda não visto**: no dia a origem deles respondia 503 para toda placa (Bin Placa, na mesma chave, respondia). Custo R$ 0,70 em `PLACAFACIL_CUSTOS` (dono, 16/12/2026).
+
+### ATPVe Rio simplificada no WhatsApp (16/12/2026)
+
+Última opção do menu do @consultar (`atpve-rio-simples-whats`, id virtual, **R$ 65,00 fixo**, PIX): o cliente informa **placa, CPF do comprador e valor** (sem ponto). Depois do PIX, `montarAtpveRioSimples` preenche a emissão `dcr-atpve` do RJ: Consulta Veicular Nacional (veículo; vendedor = proprietário), Número do CRV Digital v2 da Vistocar (despbrasil de reserva; sem número, emite assim mesmo), Localização CPF V3 (comprador e e-mails; sem e-mail vai `usuario@mygmail.com.br`, texto do dono) e o código do município pelo CEP. Data da venda = hoje. Só placa do RJ. Como é pago por PIX, a transação nasce junto com o pedido (o cron não tira do saldo) e é apagada se o PIX voltar. Conferido em 16/12/2026: montagem dos dados com a KVD4F36 em 14 s. **PIX pago e emissão real por esse caminho ainda não vistos.**

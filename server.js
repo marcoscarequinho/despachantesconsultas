@@ -14401,7 +14401,9 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       // Preço é o da UF (DATACRED_ATPVE_PRECOS), não o do catálogo: o saldo é
       // conferido de novo com ele, e é ele que vai para a cobrança na entrega.
       // Cliente de parceiro paga o preço que o parceiro pôs para a UF (precoAtpveUf).
-      const precoUf = await precoAtpveUf(userId, corpo.uf);
+      // ATPVe Rio simplificada (WhatsApp) tem preço próprio, já pago no PIX.
+      const bot = contextoBotWhats.getStore();
+      const precoUf = bot?.precoFixoServico === DATACRED_ATPVE_SERVICE_ID ? bot.precoFixo : await precoAtpveUf(userId, corpo.uf);
       const bloqueioUf = await bloqueioPagamentoConsulta(user.id, user, precoUf);
       if (bloqueioUf) return res.status(bloqueioUf.status).json(bloqueioUf.body);
       // Sem os anexos (megabytes de base64) e com documentos mascarados.
@@ -14452,6 +14454,14 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
         [userId, serviceId, service.name, JSON.stringify(paramsLog), precoUf, JSON.stringify({ emissao: emissao.id, placa: corpo.placa, ...(contaEmissao === 'pre' ? { conta: 'pre' } : {}) })]
       );
       acomp.chamouFornecedor = false;   // o pedido já existe: recusa daqui em diante é dele, não falha para reenviar
+      // Já pago por PIX (WhatsApp): a transação nasce com o pedido, senão o cron
+      // que entregasse durante a espera abaixo tiraria o valor do saldo.
+      if (bot?.pagoPix) {
+        const tx = await pool.query(
+          `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
+          [userId, precoUf, `Consulta: ${service.name} — ${corpo.placa}`]);
+        await pool.query('UPDATE queries SET transaction_id=$1 WHERE id=$2', [tx.rows[0].id, qRow.rows[0].id]);
+      }
       const pend = { emissao_id: emissao.id, query_id: qRow.rows[0].id, user_id: userId, phone: user.phone || null, placa: corpo.placa, created_at: new Date(), conta: contaEmissao };
       await pool.query(
         `INSERT INTO datacred_pendentes (emissao_id, query_id, user_id, phone, placa, conta) VALUES ($1,$2,$3,$4,$5,$6)
@@ -20611,6 +20621,8 @@ const BOT_WHATS_MENU = [
   // Dono, 26/11/2026: a mesma consulta e o mesmo preço da plataforma (PLACAFACIL_SERVICE_ID).
   // No fim da lista para não mudar o número das outras opções.
   { id: PLACAFACIL_SERVICE_ID, rotulo: '🔐 Código de Segurança do CRV' },
+  // Dono, 16/12/2026: emissão simplificada, só RJ (BOT_ATPVE_RIO_ID). No fim pelo mesmo motivo.
+  { id: 'atpve-rio-simples-whats', rotulo: '📝 ATPVe Rio — emitir (só placa, CPF do comprador e valor)' },
 ];
 // Débitos por Estado só com a placa (dono, 09/11/2026): no painel cada UF pede
 // placa + renavam (+ CPF/CNPJ em algumas, chassi na SC antiga); no WhatsApp a
@@ -20631,7 +20643,7 @@ const servicosDebitoUf = uf => {
 // "oculta" do parceiro na linha dos Débitos do WhatsApp tira a opção do menu.
 const debitosBotDisponivel = liberadas => !liberadas?.oculta?.(BOT_DEBITOS_ID)
   && SERVICES.some(s => s.id.startsWith('dc-debito-') && servicoBotWhats(s.id, liberadas));
-const nomeServicoBot = id => id === BOT_DEBITOS_ID ? BOT_DEBITOS_NOME : id === BOT_ATPVE_PLACA_ID ? BOT_ATPVE_PLACA_NOME : (SERVICES.find(x => x.id === id)?.name || 'Consulta');
+const nomeServicoBot = id => id === BOT_DEBITOS_ID ? BOT_DEBITOS_NOME : id === BOT_ATPVE_RIO_ID ? BOT_ATPVE_RIO_NOME : id === BOT_ATPVE_PLACA_ID ? BOT_ATPVE_PLACA_NOME : (SERVICES.find(x => x.id === id)?.name || 'Consulta');
 // Reemissão ATPV-e só com a placa (dono, 23/11/2026, R$ 22,99 fixo, só no
 // WhatsApp): depois do PIX, a Consulta Veicular Nacional da DirectData acha o
 // chassi (retorno.veiculo.chassi — conferido com a TTT7A54, 1,6 s) e a consulta
@@ -20673,6 +20685,125 @@ async function chassiPorPlacaDirectData(userId, placa) {
     ? 'Não consegui buscar o chassi dessa placa agora. Tente de novo em alguns minutos.'
     : 'Não encontrei o chassi dessa placa. Confira a placa e tente de novo.' };
 }
+// ── ATPVe Rio simplificada (dono, 16/12/2026, R$ 65,00 fixo, só no WhatsApp) ──
+// O cliente informa placa, CPF do comprador e valor da venda. Depois do PIX:
+// Consulta Veicular Nacional (veículo + vendedor = proprietário), Número do CRV
+// Digital v2 (Vistocar; despbrasil de reserva), Localização CPF V3 (comprador e
+// e-mails) e a emissão dcr-atpve do RJ com tudo preenchido. A data da venda é a
+// do dia. Sem e-mail na localização vai o genérico que o dono definiu.
+const BOT_ATPVE_RIO_ID = 'atpve-rio-simples-whats';
+const BOT_ATPVE_RIO_NOME = 'ATPVe Rio (emissão simplificada)';
+const BOT_ATPVE_RIO_PRECO = 65.00;
+const BOT_ATPVE_RIO_EMAIL = 'usuario@mygmail.com.br';
+const atpveRioDisponivel = liberadas => !!servicoBotWhats(DATACRED_ATPVE_SERVICE_ID, liberadas)
+  && !liberadas?.oculta?.(`${DATACRED_ATPVE_SERVICE_ID}:RJ`);
+// Emissão da mesma placa ainda em andamento: o fornecedor devolveria o mesmo
+// protocolo e o cliente pagaria um PIX por um pedido que já existe.
+const atpveEmAndamento = async placa => !!(await pool.query(
+  `SELECT 1 FROM queries WHERE service_id=$1 AND status='aguardando_pdf' AND result_data LIKE $2 LIMIT 1`,
+  [DATACRED_ATPVE_SERVICE_ID, `%"placa":"${placa}"%`])).rows.length;
+
+async function localizarPessoaV3(cpf) {
+  const r = await fetch(`${DATACUBE_API_URL}/pessoas/localizacao_v3`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ auth_token: DATACUBE_TOKEN, cpf }).toString(),
+    signal: AbortSignal.timeout(60000),
+  });
+  const j = await r.json().catch(() => null);
+  if (!j) throw new Error(`HTTP ${r.status}`);
+  let d = j.result ?? j;
+  if (Array.isArray(d)) d = d[0] ?? {};
+  return extractDeclaracaoResidenciaFields(d?.historicos || d);
+}
+
+// Número do CRV: null quando nenhuma fonte entrega (o RJ emite sem ele).
+async function numeroCrvAtpveRio(placa, renavam) {
+  const so = v => String(v ?? '').replace(/\D/g, '');
+  const daResposta = async resp => {
+    if (numeroCrvValido(resp?.numeroCrv)) return so(resp.numeroCrv);
+    const b64 = String(resp?.pdfBase64 || '').replace(/^data:[^,]+,/, '').replace(/\s/g, '');
+    const pdf = b64 ? Buffer.from(b64, 'base64') : null;
+    if (!pdf || pdf.slice(0, 4).toString('latin1') !== '%PDF') return null;
+    const dados = await extractNumeroCrvDigitalFromPdf(pdf);
+    return numeroCrvValido(dados.numeroCrv) ? so(dados.numeroCrv) : null;
+  };
+  try {
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${await getVistocarToken()}` };
+    const r = await fetch(`${VISTOCAR_BASE_URL}/apiclient/${VISTOCAR_ENDPOINTS['numero-crv-digital-vistocar']}`, {
+      method: 'POST', headers, body: JSON.stringify({ plate: placa, renavam }), signal: AbortSignal.timeout(60000),
+    });
+    const j = await r.json().catch(() => null);
+    let n = await daResposta(j?.response);
+    const mov = j?.response?.movementId || j?.movementId;
+    for (let i = 0; !n && mov && i < 6; i++) {
+      await new Promise(ok => setTimeout(ok, 10000));
+      const c = await fetch(`${VISTOCAR_BASE_URL}/apiclient/consult/${encodeURIComponent(mov)}`, { headers, signal: AbortSignal.timeout(30000) });
+      if (c.ok) n = await daResposta((await c.json().catch(() => null))?.response);
+    }
+    if (n) return n;
+    console.error(`[@consultar atpve-rio] Número do CRV v2 não entregou (placa ${placa}, HTTP ${r.status})`);
+  } catch (e) {
+    console.error(`[@consultar atpve-rio] Número do CRV v2 falhou (placa ${placa}):`, e.message);
+  }
+  try { return so(await fetchNumeroCrvDigitalCrlve(placa, renavam)) || null; }
+  catch (e) { console.error(`[@consultar atpve-rio] CRV pela despbrasil falhou (placa ${placa}):`, e.message); return null; }
+}
+
+// { params } da emissão dcr-atpve | { erro }. Nada daqui loga CPF/CNPJ.
+async function montarAtpveRioSimples(userId, { placa, comprador_documento, venda_valor }) {
+  if (await atpveEmAndamento(placa)) return { erro: 'Já existe uma emissão de ATPV-e em andamento para essa placa.' };
+  const svc = DIRECTDATA_SVCS['dd-veicular-nacional'];
+  let resp = null;
+  for (let t = 1; t <= 2; t++) {
+    try { resp = await chamarDirectData(svc.endpoint, { Placa: placa }); }
+    catch (e) { resp = null; console.error(`[@consultar atpve-rio] ${svc.endpoint} falhou (placa ${placa}):`, e.message); }
+    if (resp && resp.json?.metaDados?.resultadoId !== 21 && resp.status < 500) break;
+    if (t < 2) await new Promise(ok => setTimeout(ok, 3000));
+  }
+  const meta = resp?.json?.metaDados;
+  if (meta) await registrarConsumoDirectData({ serviceId: BOT_ATPVE_RIO_ID, svc, meta, custo: meta.resultadoId === 1 ? svc.custo : 0, userId });
+  if (meta?.resultadoId !== 1) return { erro: 'Não consegui buscar os dados do veículo dessa placa. Confira a placa e tente de novo.' };
+  const ret = resp.json.retorno || {}, v = ret.veiculo || {};
+  const so = x => String(x ?? '').replace(/\D/g, '');
+  const uf = String(v.uf || '').toUpperCase();
+  if (uf !== 'RJ') return { erro: `Essa modalidade é só para veículo do Rio de Janeiro e essa placa está em ${uf || 'UF não informada'}.` };
+  const vendedorDoc = so(ret.documento), renavam = so(v.renavam).padStart(11, '0');
+  if (![11, 14].includes(vendedorDoc.length) || !String(ret.proprietario || '').trim() || !so(v.renavam))
+    return { erro: 'A base não trouxe o proprietário e o renavam dessa placa, então não dá para emitir por aqui.' };
+
+  let comprador;
+  try { comprador = await localizarPessoaV3(comprador_documento); }
+  catch (e) {
+    console.error(`[@consultar atpve-rio] Localização do comprador falhou (placa ${placa}):`, e.message);
+    return { erro: 'Não consegui buscar os dados do comprador agora. Tente de novo em alguns minutos.' };
+  }
+  if (!comprador.nome) return { erro: 'Não encontrei o nome do comprador com esse CPF. Confira o CPF.' };
+  const cep = so(comprador.cep);
+  if (cep.length !== 8) return { erro: 'Não encontrei o CEP do comprador com esse CPF. Faça essa emissão pelo painel.' };
+  const saida = { code: 200, json: null };
+  await buscarCepNovas({ params: { cep } }, { status(c) { saida.code = c; return this; }, json(j) { saida.json = j; return this; } });
+  const end = saida.code === 200 ? saida.json : null;
+  if (!end?.city_id) return { erro: 'Não consegui confirmar o CEP do comprador. Tente de novo em alguns minutos.' };
+
+  let emailVendedor = '';
+  if (vendedorDoc.length === 11) emailVendedor = (await localizarPessoaV3(vendedorDoc).catch(() => null))?.email || '';
+  const email = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e || '').trim()) ? String(e).trim() : BOT_ATPVE_RIO_EMAIL;
+  const crv = await numeroCrvAtpveRio(placa, renavam);
+  return { params: {
+    confirmar: true, uf: 'RJ', placa, renavam,
+    ano_fabricacao: v.anoFabricacao, ano_modelo: v.anoModelo, chassi: v.chassi, marca: v.marca, modelo: v.modelo,
+    ...(crv ? { crv_numero: crv } : {}),
+    vendedor_documento: vendedorDoc, vendedor_nome: ret.proprietario, vendedor_email: email(emailVendedor),
+    comprador_documento, comprador_nome: comprador.nome, comprador_email: email(comprador.email),
+    comprador_cep: cep, comprador_rua: comprador.logradouro || end.logradouro, comprador_numero: comprador.numero || 'S/N',
+    comprador_complemento: String(comprador.complemento || '').slice(0, 11), comprador_bairro: comprador.bairro || end.bairro,
+    comprador_city_id: end.city_id, comprador_cidade: end.cidade, comprador_uf: end.uf,
+    venda_data: new Date().toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' }),
+    venda_valor,
+  } };
+}
+
 // Grátis no @consultar, sem PIX (dono, 09/11/2026: a Consulta de Débitos sai
 // por R$ 0,00 no WhatsApp; no painel continua com o preço de sempre). Preço 0
 // não debita, não gera ganho de parceiro (registrarLucrosParceiros pede
@@ -20764,6 +20895,10 @@ async function menuBotWhats(user, liberadas) {
       if (servicoBotWhats(BOT_ATPVE_CHASSI_ID, liberadas)) opcoes.push({ ...m, texto: `${m.rotulo} — ${fmtMoneyBRL(BOT_ATPVE_PLACA_PRECO)}` });
       continue;
     }
+    if (m.id === BOT_ATPVE_RIO_ID) {
+      if (atpveRioDisponivel(liberadas)) opcoes.push({ ...m, texto: `${m.rotulo} — ${fmtMoneyBRL(BOT_ATPVE_RIO_PRECO)}` });
+      continue;
+    }
     const s = servicoBotWhats(m.id, liberadas);
     if (s) opcoes.push({ ...m, texto: `${m.rotulo} — ${BOT_WHATS_GRATIS.has(s.id) ? '*GRÁTIS*' : fmtMoneyBRL(await getUserServicePrice(user.id, s))}` });
   }
@@ -20792,11 +20927,11 @@ async function enviarMenuBot(phone, chave, user, liberadas) {
 // (processarPagamentoWhats). O notification_url garante o aviso do Mercado
 // Pago mesmo sem webhook cadastrado no app; o cron pix-reconcile é a reserva.
 async function gerarPixBot(phone, chave, user, serviceId, params) {
-  const s = serviceId === BOT_DEBITOS_ID ? { name: BOT_DEBITOS_NOME } : serviceId === BOT_ATPVE_PLACA_ID ? { name: BOT_ATPVE_PLACA_NOME } : SERVICES.find(x => x.id === serviceId);
+  const s = serviceId === BOT_DEBITOS_ID ? { name: BOT_DEBITOS_NOME } : serviceId === BOT_ATPVE_PLACA_ID ? { name: BOT_ATPVE_PLACA_NOME } : serviceId === BOT_ATPVE_RIO_ID ? { name: BOT_ATPVE_RIO_NOME } : SERVICES.find(x => x.id === serviceId);
   // completarDados (UF): CRLV-e que pede renavam/documento — soma o valor da
   // Proprietário Atual (v2), que é quem acha esses dados depois do pagamento.
   const acrescimo = params.completarDados ? BOT_CRLV_ACRESCIMO : 0;
-  const base = serviceId === BOT_DEBITOS_ID ? await precoDebitosBot(user.id) : serviceId === BOT_ATPVE_PLACA_ID ? BOT_ATPVE_PLACA_PRECO : await getUserServicePrice(user.id, s);
+  const base = serviceId === BOT_DEBITOS_ID ? await precoDebitosBot(user.id) : serviceId === BOT_ATPVE_PLACA_ID ? BOT_ATPVE_PLACA_PRECO : serviceId === BOT_ATPVE_RIO_ID ? BOT_ATPVE_RIO_PRECO : await getUserServicePrice(user.id, s);
   const valor = base > 0 ? Math.round((base + acrescimo) * 100) / 100 : base;
   await encerrarSessaoBot(chave);
   if (!(valor > 0)) return sendWhatsApp(phone, 'Esta consulta não está disponível pelo WhatsApp. Digite *@consultar* para ver o menu.');
@@ -20821,7 +20956,8 @@ async function gerarPixBot(phone, chave, user, serviceId, params) {
     [user.id, phone, serviceId, JSON.stringify(params), valor, String(payment.id)]
   );
   const legenda = `💳 *${s.name}*\n🔎 ${params.chassi ? 'Chassi' : 'Placa'} ${refBot(params)}\n💰 *${fmtMoneyBRL(valor)}*${acrescimo ? ` (${fmtMoneyBRL(base)} + ${fmtMoneyBRL(acrescimo)} da ${BOT_CRLV_ACRESCIMO_NOME})` : ''}\n\n` +
-    `Pague com o QR Code ou com o *PIX copia e cola* da próxima mensagem. Assim que o pagamento cair, a consulta roda e o PDF chega aqui. Se não sair, o PIX é devolvido.`;
+    `Pague com o QR Code ou com o *PIX copia e cola* da próxima mensagem. Assim que o pagamento cair, a consulta roda e o PDF chega aqui. Se não sair, o PIX é devolvido.` +
+    (serviceId === BOT_ATPVE_RIO_ID ? `\n\n⚠️ Ao pagar, você autoriza a emissão do ATPV-e (ato irreversível), com *data da venda de hoje* e valor de *R$ ${params.venda_valor}*. Comprador: CPF final ${String(params.comprador_documento).slice(-4)}.` : '');
   if (tx.qr_code_base64) await sendWhatsAppImage(phone, tx.qr_code_base64, legenda);
   else await sendWhatsApp(phone, legenda);
   return sendWhatsApp(phone, tx.qr_code);
@@ -20990,6 +21126,15 @@ async function executarConsultaBot(phone, chave, user, serviceId, params, pagoPi
     params = { chassi: r.chassi, placa: params.placa };
     precoFixo = valorPago > 0 ? Number(valorPago) : BOT_ATPVE_PLACA_PRECO;
   }
+  if (serviceId === BOT_ATPVE_RIO_ID) {
+    await sendWhatsApp(phone, `⏳ Pagamento recebido! Buscando os dados do veículo *${params.placa}* e do comprador para emitir o ATPV-e...`);
+    const r = await montarAtpveRioSimples(user.id, params);
+    if (r.erro) return { tipo: 'erro', erro: r.erro };
+    nomeVirtual = BOT_ATPVE_RIO_NOME;
+    serviceId = DATACRED_ATPVE_SERVICE_ID;
+    params = r.params;
+    precoFixo = valorPago > 0 ? Number(valorPago) : BOT_ATPVE_RIO_PRECO;
+  }
   const s0 = SERVICES.find(x => x.id === serviceId);
   const s = nomeVirtual ? { ...s0, name: nomeVirtual } : s0;
   let avisado = gratis || !!precoFixo;
@@ -21097,9 +21242,14 @@ async function processarPagamentoWhats(gatewayId) {
   const q = (await pool.query(
     `SELECT id, transaction_id FROM queries WHERE user_id=$1 AND service_id=$2 AND created_at >= $3 ORDER BY id DESC LIMIT 1`,
     [ped.user_id, res.serviceId || ped.service_id, inicio])).rows[0];
-  const s = { name: nomeServicoBot(ped.service_id === BOT_ATPVE_PLACA_ID ? ped.service_id : (res.serviceId || ped.service_id)) };
+  const s = { name: nomeServicoBot([BOT_ATPVE_PLACA_ID, BOT_ATPVE_RIO_ID].includes(ped.service_id) ? ped.service_id : (res.serviceId || ped.service_id)) };
 
   if (res.tipo === 'erro') {
+    // Emissão recusada depois de o pedido nascer: o PIX volta, a transação sai do extrato.
+    if (q?.transaction_id && (res.serviceId || ped.service_id) === DATACRED_ATPVE_SERVICE_ID) {
+      await pool.query('UPDATE queries SET transaction_id=NULL WHERE id=$1', [q.id]);
+      await pool.query('DELETE FROM transactions WHERE id=$1', [q.transaction_id]);
+    }
     let devolvido = false;
     try { await mpRefundPayment(ped.gateway_id); devolvido = true; } catch (e) { console.error(`[whatsapp] estorno do pedido ${ped.id}:`, e.message); }
     await pool.query(`UPDATE whatsapp_pedidos SET status='ERRO', erro=$2, refund_status=$3, query_id=$4 WHERE id=$1`,
@@ -21570,6 +21720,12 @@ async function processarMensagemBot(phone, texto) {
       await salvarSessaoBot(chave, user.id, 'chassi', { serviceId: id });
       return sendWhatsApp(phone, 'Informe o *chassi* do veículo (17 caracteres, ex.: 9BD195A44M0000000):');
     }
+    if (id === BOT_ATPVE_RIO_ID) {
+      await salvarSessaoBot(chave, user.id, 'rio_placa', {});
+      return sendWhatsApp(phone, `*${BOT_ATPVE_RIO_NOME}* — ${fmtMoneyBRL(BOT_ATPVE_RIO_PRECO)}\n\n` +
+        `Só para veículo do *Rio de Janeiro*. O vendedor é o proprietário atual e a data da venda é a de hoje.\n\n` +
+        `Informe a *placa* do veículo (ex.: ABC1D23):`);
+    }
     await salvarSessaoBot(chave, user.id, 'placa', { serviceId: id });
     // Muitas placas não têm o que reemitir e o cliente só descobria depois do
     // PIX (dono, 27/11/2026): o aviso vai antes do pedido da placa.
@@ -21602,6 +21758,29 @@ async function processarMensagemBot(phone, texto) {
     if (op.dados) return sendWhatsApp(phone, `*${s.name}* — ${fmtMoneyBRL(preco + BOT_CRLV_ACRESCIMO)}\n` +
       `(${fmtMoneyBRL(preco)} do CRLV-e + ${fmtMoneyBRL(BOT_CRLV_ACRESCIMO)} da ${BOT_CRLV_ACRESCIMO_NOME}, que busca o renavam e os dados que essa UF exige — você informa só a placa)\n\nInforme a *placa* do veículo (ex.: ABC1D23):`);
     return sendWhatsApp(phone, `*${s.name}* — ${fmtMoneyBRL(preco)}\n\nInforme a *placa* do veículo (ex.: ABC1D23):`);
+  }
+
+  if (sessao.etapa === 'rio_placa') {
+    const placa = placaBot(texto);
+    if (!placaBotOk(placa)) return sendWhatsApp(phone, 'Placa inválida. Informe no formato ABC1D23.');
+    if (await atpveEmAndamento(placa)) {
+      await encerrarSessaoBot(chave);
+      return sendWhatsApp(phone, 'Já existe uma emissão de ATPV-e em andamento para essa placa. Acompanhe pelo Histórico do painel.');
+    }
+    await salvarSessaoBot(chave, user.id, 'rio_cpf', { placa });
+    return sendWhatsApp(phone, 'Informe o *CPF do comprador* (11 números):');
+  }
+  if (sessao.etapa === 'rio_cpf') {
+    const cpf = texto.replace(/\D/g, '');
+    if (cpf.length !== 11 || !isValidDoc(cpf)) return sendWhatsApp(phone, 'CPF inválido. Confira os 11 números do CPF do comprador.');
+    await salvarSessaoBot(chave, user.id, 'rio_valor', { placa: d.placa, cpf });
+    return sendWhatsApp(phone, 'Informe o *valor da venda*, sem ponto (ex.: 45000 ou 45000,00):');
+  }
+  if (sessao.etapa === 'rio_valor') {
+    const valor = texto.replace(/R\$|\s/gi, '');
+    if (valorVendaSemPonto(valor) === null || !(Number(valor.replace(',', '.')) > 0))
+      return sendWhatsApp(phone, 'Valor inválido. Digite só números, sem ponto (ex.: 45000 ou 45000,00).');
+    return gerarPixBot(phone, chave, user, BOT_ATPVE_RIO_ID, { placa: d.placa, comprador_documento: d.cpf, venda_valor: valor });
   }
 
   if (sessao.etapa === 'chassi') {
