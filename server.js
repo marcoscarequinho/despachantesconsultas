@@ -294,7 +294,10 @@ dcr('cancelamento_comunicado_venda', 'Cancelamento de Comunicado de Venda',     
   // Fora dos cards (dono, 27/11/2026): não é listada nem aceita pedido novo. A
   // definição fica para o histórico e o admin dos pedidos antigos.
   removido: true, unavailable: true, slowNote: 'Cancelamento de Comunicado de Venda não está mais disponível.' });
-dcr('reemissao_atpve',  'Reemissão ATPV-e (PDF)',                 39.90, 'Documentos do veículo', 'placa', { doc: true, icon: '📝' });
+dcr('reemissao_atpve',  'Reemissão ATPV-e (PDF)',                 39.90, 'Documentos do veículo', 'placa', { doc: true, icon: '📝',
+  // Excluída (dono, 16/12/2026): 59 dos 65 pedidos não saíram. Mesmo desenho do Cancelamento de
+  // Comunicado: some do catálogo e recusa pedido novo; fica para o histórico e o admin.
+  removido: true, unavailable: true, slowNote: 'Reemissão ATPV-e (PDF) não está mais disponível.' });
 dcr('numero_atpv',      'Número do ATPV-e vigente',               20.00, 'Documentos do veículo', 'placa', { icon: '🔢' });
 dcr('placa_crv',        'CRV pela Placa (PDF)',                   49.90, 'Documentos do veículo', 'placa', { doc: true, icon: '📄' });
 dcr('crv_seguranca',    'Código de Segurança do CRV',             25.00, 'Documentos do veículo', 'placa', { icon: '🔐' });
