@@ -1887,6 +1887,8 @@ const SERVICES = [
   { id:'numero-crv-digital', name:'Número do CRV Digital', group:'CRV', basePrice:14.00, noMarkup:true, inputType:'placa_renavam', icon:'🔢' },
   // Vistocar (security-code-crv), assíncrono — ver VISTOCAR_ENDPOINTS.
   { id:'numero-crv-digital-vistocar', name:'Número do CRV Digital v2', group:'CRV', basePrice:13.00, noMarkup:true, inputType:'placa_renavam', icon:'🔢' },
+  // Placa Fácil Pro (servico "Numero do CRV", host novo), R$ 10,00 fixo (dono, 16/12/2026). Ver NUMERO_CRV_V3_SERVICE_ID.
+  { id:'numero-crv-v3', name:'Número do CRV v3', group:'CRV', basePrice:10.00, noMarkup:true, inputType:'placa', icon:'🔢' },
   // ── Análise de Crédito ──
   { id:'consultar-spc', name:'Consulta SPC/Crédito', group:'Análise de Crédito', basePrice:15.00, inputType:'cpfcnpj', icon:'📊' },
   // ── Óbito ──
@@ -12420,7 +12422,7 @@ async function consultarServicoPlacaFacil(servico, placa, nomeServico, resultado
     return { status: 503, erro: CONSULTA_FORA_MSG };
   }
   const motivo = String(json.error || json.erro || json.mensagem || json.message || '').trim();
-  const msg = motivo && motivo.length <= 200 && !/[{<]/.test(motivo) ? motivo.replace(/[.!?]*$/, '.') : 'Não foi possível consultar as multas dessa placa.';
+  const msg = motivo && motivo.length <= 200 && !/[{<]/.test(motivo) ? motivo.replace(/[.!?]*$/, '.') : 'Não foi possível concluir a consulta dessa placa.';
   return { status: 422, erro: msg };
 }
 
@@ -12544,6 +12546,44 @@ function buildBinPlacaPdfBuffer(service, placa, resp) {
       pdfBar(doc, 'RESTRIÇÕES');
       if (restricoes.length) pdfFieldGrid(doc, restricoes.map((r, i) => [`Restrição ${i + 1}`, r]));
       else pdfEmptyNotice(doc, 'Nenhuma restrição registrada.');
+      doc.moveDown(0.4);
+      pdfReportFooter(doc, now);
+      doc.end();
+    } catch (e) { reject(e); }
+  });
+}
+// Número do CRV v3 (servico "Numero do CRV", host PLACAFACIL_CODSEG_URL, 16/12/2026, dono):
+// JSON { success, placa, veiculo, crv: { numero, sequencial, via, codigo }, proprietario,
+// possuidor }, sem PDF. O relatório leva o CRV, o veículo e o nome/documento do
+// proprietário; o "crv.codigo" (11 dígitos) e os endereços ficam de fora de propósito —
+// Código de Segurança e Endereço do Proprietário são consultas vendidas à parte.
+const NUMERO_CRV_V3_SERVICE_ID = 'numero-crv-v3';
+function buildNumeroCrvV3PdfBuffer(service, placa, d) {
+  return new Promise((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({ size: 'A4', margin: 50 });
+      const chunks = [];
+      doc.on('data', c => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+      const now = new Date();
+      const t = x => (x === null || x === undefined || String(x).trim() === '') ? 'Nada consta' : String(x).trim();
+      const v = d.veiculo || {}, c = d.crv || {}, p = d.proprietario || {};
+      pdfReportHeader(doc, service.name.toUpperCase(), now);
+      pdfBar(doc, 'CERTIFICADO DE REGISTRO DE VEÍCULO (CRV)');
+      pdfFieldGrid(doc, [['Número do CRV', t(c.numero)], ['Via', t(c.via)]]);
+      doc.moveDown(0.4);
+      pdfBar(doc, 'VEÍCULO');
+      pdfFieldGrid(doc, [
+        ['Placa', maskPlacaDisplay(placa)], ['Renavam', t(v.renavam)],
+        ['Chassi', t(v.chassi)], ['Marca / Modelo', t(v.marca_modelo)],
+        ['Ano de fabricação', t(v.ano_fabricacao)], ['Ano do modelo', t(v.ano_modelo)],
+        ['Cor', t(v.cor)], ['Combustível', t(v.combustivel)],
+        ['Município / UF', t(v.localidade)], ['Categoria', t(v.categoria)],
+      ]);
+      doc.moveDown(0.4);
+      pdfBar(doc, 'PROPRIETÁRIO');
+      pdfFieldGrid(doc, [['Nome', t(p.nome)], ['Documento', t(p.documento)]]);
       doc.moveDown(0.4);
       pdfReportFooter(doc, now);
       doc.end();
@@ -13763,6 +13803,46 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       await notifyAdminNewQuery(user, service, price, { placa });
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="mcdespachadoria-bin-placa-${placa}.pdf"`);
+      return res.send(pdfBuf);
+    }
+
+    // ── Número do CRV v3 — Placa Fácil Pro (ver NUMERO_CRV_V3_SERVICE_ID) ───────
+    // PDF montado do JSON; só cobra com o número do CRV na mão.
+    if (serviceId === NUMERO_CRV_V3_SERVICE_ID) {
+      const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
+      if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
+        return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
+
+      const cons = await consultarServicoPlacaFacil('Numero do CRV', placa, service.name,
+        j => numeroCrvValido(j.crv?.numero), 'placa', PLACAFACIL_CODSEG_URL);
+      if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
+      let pdfBuf;
+      try {
+        pdfBuf = await buildNumeroCrvV3PdfBuffer(service, placa, cons.json);
+      } catch (e) {
+        console.error(`[${serviceId}] erro ao gerar PDF:`, e.message);
+        return res.status(500).json({ error: 'Erro ao gerar o PDF do relatório. Nada foi cobrado.' });
+      }
+
+      await debitarConsulta(userId, price);
+      const txRow = await pool.query(
+        `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
+        [userId, price, `Consulta: ${service.name} — ${placa}`]
+      );
+      const qRow = await pool.query(
+        `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, transaction_id, result_type)
+         VALUES ($1,$2,$3,$4,'success',$5,$6,'pdf') RETURNING id`,
+        [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
+      );
+      const token = crypto.randomBytes(32).toString('hex');
+      await pool.query(
+        `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
+        [qRow.rows[0].id, userId, token, pdfBuf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+      ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
+
+      await notifyAdminNewQuery(user, service, price, { placa });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="mcdespachadoria-numero-crv-v3-${placa}.pdf"`);
       return res.send(pdfBuf);
     }
 

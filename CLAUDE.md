@@ -467,3 +467,7 @@ Vitrine que reúne num lugar só os CRLV-e que **não saem na hora** (DF, ES, PB
 ### Numero ATPVe v3 (Placa Fácil, 10/12/2026)
 
 `numero-atpve-v3` (grupo "Débitos e Documentação", **R$ 12,00 fixo**, só placa, ao lado do v2): mesmo POST do v2 (`consultarNumeroAtpveV2(placa, nome, { servico })`), mas com `servico:"Número ATPVe V2"` (`NUMERO_ATPVE_V3_SERVICO`) — o mais completo. Na Reemissão da ATPVe com Comunicação de Venda (`fetchAndExtractAtpveFromV2`) o v3 e o v2 rodam **em paralelo** e os campos são mesclados: o v3 prevalece, o v2 só preenche o que faltar; cada um custa uma chamada. **Formato de sucesso do v3 ainda não visto** — a leitura é a defensiva do v2 (PDF pronto ou JSON com número da ATPVe; sem isso não cobra).
+
+### Número do CRV v3 (Placa Fácil, 16/12/2026)
+
+`numero-crv-v3` (grupo CRV, **R$ 10,00 fixo**, só placa): POST `{ servico:"Numero do CRV", placa }` em `facilplacaa.com.br`, PDF montado do JSON (`buildNumeroCrvV3PdfBuffer`): número e via do CRV, veículo, nome e documento do proprietário. `crv.codigo` e endereços ficam de fora de propósito (são vendidos à parte). Só cobra com o número na mão. **Sucesso real ainda não visto**: no dia a origem deles respondia 503 para toda placa (Bin Placa, na mesma chave, respondia). Sem custo em `PLACAFACIL_CUSTOS` até o dono informar.
