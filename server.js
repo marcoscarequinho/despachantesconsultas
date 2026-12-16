@@ -428,6 +428,7 @@ const PLACAFACIL_CUSTOS = {
   ocorrencias_senatran: 0.60,
   historico_proprietario: 0.70,
   renavam_comunicacao_venda: 0.60,
+  'Numero do CRV': 0.70, // dono, 16/12/2026 (consulta numero-crv-v3)
   'Bin Placa': 0.09, // dono, 17/11/2026 (host novo, facilplacaa.com.br)
 };
 const PLACAFACIL_CUSTO_CONSULTA = PLACAFACIL_CUSTOS.codigo_seguranca; // o que a tela do admin mostra
