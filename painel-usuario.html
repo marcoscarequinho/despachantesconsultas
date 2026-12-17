@@ -1377,7 +1377,7 @@
 </div>
 
 <!-- WhatsApp Flutuante -->
-<a id="whatsapp-flutuante" href="https://wa.me/5522999951574?text=Olá, preciso de suporte na plataforma DESPACHANTES CONSULTAS"
+<a id="whatsapp-flutuante" href="https://wa.me/5522992090682?text=Olá, preciso de suporte na plataforma DESPACHANTES CONSULTAS"
    target="_blank" aria-label="WhatsApp Suporte"
    style="position:fixed;bottom:1.75rem;right:1.75rem;z-index:9998;width:56px;height:56px;border-radius:50%;background:#25d366;display:flex;align-items:center;justify-content:center;box-shadow:0 4px 14px rgba(0,0,0,.3);transition:transform .2s,background .2s;"
    onmouseover="this.style.transform='scale(1.1)';this.style.background='#20ba5a'"
@@ -1418,7 +1418,7 @@
     </div>
     <div class="px-5 py-3 border-t border-gray-100 flex justify-end gap-2">
       <button onclick="fecharSoWhats()" class="text-xs bg-gray-100 hover:bg-gray-200 text-gray-700 px-4 py-1.5 rounded font-medium">Fechar</button>
-      <a href="https://wa.me/5522999951574?text=%40consultar" target="_blank" rel="noopener" onclick="fecharSoWhats()" class="text-xs bg-green-600 hover:bg-green-700 text-white px-4 py-1.5 rounded font-medium">💬 Abrir WhatsApp</a>
+      <a href="https://wa.me/5522992090682?text=%40consultar" target="_blank" rel="noopener" onclick="fecharSoWhats()" class="text-xs bg-green-600 hover:bg-green-700 text-white px-4 py-1.5 rounded font-medium">💬 Abrir WhatsApp</a>
     </div>
   </div>
 </div>
@@ -2794,7 +2794,7 @@ if ((res.headers.get('content-type') || '').includes('application/pdf')) {
   // Formulários longos (dezenas de campos aninhados): o exemplo completo não cabe aqui.
   if (['contrato_social', 'arrendamento_veicular', 'recurso_multa'].includes(s.inputType))
     wrap.insertAdjacentHTML('beforeend', `<div class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-3">
-      Este serviço tem um corpo extenso (partes, endereços, cláusulas, aninhados). O exemplo acima só mostra o formato; para o corpo completo, peça o modelo ao suporte pelo WhatsApp (22) 99995-1574.</div>`);
+      Este serviço tem um corpo extenso (partes, endereços, cláusulas, aninhados). O exemplo acima só mostra o formato; para o corpo completo, peça o modelo ao suporte pelo WhatsApp (22) 99209-0682.</div>`);
 }
 
 function copyApiDocCode(btnEl) {
@@ -3170,7 +3170,7 @@ function renderParceirosDestaque() {
 // Desde 10/11/2026 todo usuário consulta pelo WhatsApp (dono: "todos os
 // usuários sem exceção"): o usuário comum vê o card como convite para usar, com
 // o preço do site; o parceiro segue vendo a versão dele.
-const WHATS_NUMERO = '5522999951574';
+const WHATS_NUMERO = '5522992090682';
 const WHATS_CRLV_UF = {
   AC: ['dcr-crlv-ac'], AL: ['dcr-crlv-ag-al'], BA: ['consultar-crlv-ba'],
   CE: ['crlv-ce-instantaneo', 'dcr-crlv-ag-ce'], GO: ['dcr-crlv-go'], MS: ['dcr-crlv-ms'],
@@ -3338,7 +3338,7 @@ function renderWhatsappDestaque() {
                 <a href="https://wa.me/${WHATS_NUMERO}?text=%40consultar" target="_blank" rel="noopener" class="bg-[#25D366] hover:bg-[#1ebe5b] text-white text-sm font-bold px-4 py-2 rounded-lg">💬 Consultar agora (@consultar)</a>
                 <button type="button" onclick="abrirSejaRevendedor()" class="bg-white border border-red-300 text-red-700 hover:bg-red-50 text-sm font-semibold px-4 py-2 rounded-lg">🤝 Quero ser parceiro e oferecer isso aos meus clientes</button>`}
             </div>
-            <p class="text-[11px] text-gray-500">O número é o <b>(22) 99995-1574</b>. ${parceiro ? 'Você, parceiro, também consulta por lá: mande' : 'Mande'} <b>@consultar</b> do WhatsApp do seu cadastro.</p>
+            <p class="text-[11px] text-gray-500">O número é o <b>(22) 99209-0682</b>. ${parceiro ? 'Você, parceiro, também consulta por lá: mande' : 'Mande'} <b>@consultar</b> do WhatsApp do seu cadastro.</p>
           </div>
 
           <div class="lg:col-span-2">
@@ -5137,7 +5137,7 @@ function renderFormFields(inputType, svc) {
       ${field('assin_nome','Nome completo do signatário','text','NOME COMPLETO')}
       <div class="grid grid-cols-2 gap-3">
         ${field('assin_email','E-mail','text','pessoa@email.com',false)}
-        ${field('assin_whatsapp','WhatsApp (DDD + número)','text','22999951574',false,'inputmode="numeric"')}
+        ${field('assin_whatsapp','WhatsApp (DDD + número)','text','22992090682',false,'inputmode="numeric"')}
       </div>`,
 
     // Assinatura Online (assinatura.online): reaproveita o leitor de PDF da
@@ -7148,7 +7148,7 @@ function validateParams(inputType, p) {
     if (p.email && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(p.email)) return 'E-mail do signatário inválido.';
     const w = String(p.whatsapp || '').replace(/\D/g, '');
     if (w && (w.length < 10 || w.length > 13))
-      return 'WhatsApp do signatário inválido. Informe DDD + número (ex.: 22999951574).';
+      return 'WhatsApp do signatário inválido. Informe DDD + número (ex.: 22992090682).';
     return null;
   }
   if (inputType === 'assinatura_online') {

@@ -13331,7 +13331,7 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       let whatsapp = '';
       if (whatsRaw) {
         if (whatsRaw.length < 10 || whatsRaw.length > 13)
-          return res.status(400).json({ error: 'WhatsApp do signatário inválido. Informe DDD + número (ex.: 22999951574).' });
+          return res.status(400).json({ error: 'WhatsApp do signatário inválido. Informe DDD + número (ex.: 22992090682).' });
         whatsapp = '+' + (whatsRaw.length >= 12 ? whatsRaw : `55${whatsRaw}`);
       }
 
@@ -17838,7 +17838,7 @@ app.post('/api/admin/api-cobrancas/:id/cobrar', requireAuth, requireSuperAdmin, 
     // Reenvio sem telefone no corpo: reutiliza o número da cobrança anterior.
     if (!phone) phone = q.charge_phone || '';
     if (phone.length < 10 || phone.length > 13)
-      return res.status(400).json({ error: 'Telefone inválido. Informe DDD + número (ex.: 22999951574).' });
+      return res.status(400).json({ error: 'Telefone inválido. Informe DDD + número (ex.: 22992090682).' });
 
     let placa = '';
     try { placa = (JSON.parse(q.params || '{}').placa || '').toUpperCase(); } catch {}
@@ -25501,7 +25501,7 @@ app.get('/consulta-avulsa', async (req, res) => {
     '<meta name="robots" content="noindex"><title>Consulta Avulsa desativada</title></head>' +
     '<body style="font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;text-align:center">' +
     `<h1>Consulta avulsa desativada</h1><p>${PUBLIC_ATPVE_DESATIVADA_MSG}</p>` +
-    '<p><a href="/entrar">Entrar</a> · <a href="/cadastrar">Criar conta</a> · <a href="https://wa.me/5522999951574">WhatsApp (22) 99995-1574</a></p></body></html>');
+    '<p><a href="/entrar">Entrar</a> · <a href="/cadastrar">Criar conta</a> · <a href="https://wa.me/5522992090682">WhatsApp (22) 99209-0682</a></p></body></html>');
   res.sendFile(path.join(__dirname, 'consulta-avulsa.html'));
 });
 app.get('/painel', requirePageAuth, (req, res) => {
@@ -25560,7 +25560,7 @@ const BROADCAST_CAMPANHA_CONSULTAR = {
   semVideo: true,
   imagem: path.join(__dirname, 'assets', 'promo-consultar-whatsapp.jpg'),
   legenda:
-`PARA VOCÊ FAZER PARTE DESSE GRUPO SELETO DE PARCEIROS E INDICAR O SERVIÇO AO SEU CLIENTE É PRECISO QUE ESTEJA CADASTRADO NA NOSSA PLATAFORMA, USUARIOS JÁ CADASTRADO JÁ TEM SEU USO ATIVO É SÓ ENTRAR NO NUMERO 2299995-1574 E ENVIA UMA MENSAGEM COM ESSE COMANDO: @consultar
+`PARA VOCÊ FAZER PARTE DESSE GRUPO SELETO DE PARCEIROS E INDICAR O SERVIÇO AO SEU CLIENTE É PRECISO QUE ESTEJA CADASTRADO NA NOSSA PLATAFORMA, USUARIOS JÁ CADASTRADO JÁ TEM SEU USO ATIVO É SÓ ENTRAR NO NUMERO 2299209-0682 E ENVIA UMA MENSAGEM COM ESSE COMANDO: @consultar
 
 https://www.despachantesconsultas.com.br/`,
 };

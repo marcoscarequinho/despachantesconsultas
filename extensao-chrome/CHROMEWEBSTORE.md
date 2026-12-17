@@ -46,7 +46,7 @@ PERMISSÃO
 • Notificações — para avisar quando marcar o captcha e quando o agendamento sair.
 
 SUPORTE
-contato@despachantesconsultas.com.br · WhatsApp (22) 99995-1574
+contato@despachantesconsultas.com.br · WhatsApp (22) 99209-0682
 
 Versão 1.3.0 — agendamento assistido no Detran RJ, também pela página despachantesconsultas.com.br/extensao-chrome.
 ```
@@ -112,7 +112,7 @@ Não há `tabs`, `cookies`, `scripting` nem `<all_urls>`.
 
 **Editor**: MC Despachadoria Consultas
 **E-mail de contato**: contato@despachantesconsultas.com.br
-**Suporte**: https://wa.me/5522999951574
+**Suporte**: https://wa.me/5522992090682
 **Site**: https://www.despachantesconsultas.com.br/
 
 ## Histórico de versões
