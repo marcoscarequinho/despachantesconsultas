@@ -21723,7 +21723,9 @@ async function processarMensagemBot(phone, texto) {
     if (id === BOT_ATPVE_RIO_ID) {
       await salvarSessaoBot(chave, user.id, 'rio_placa', {});
       return sendWhatsApp(phone, `*${BOT_ATPVE_RIO_NOME}* — ${fmtMoneyBRL(BOT_ATPVE_RIO_PRECO)}\n\n` +
-        `Só para veículo do *Rio de Janeiro*. O vendedor é o proprietário atual e a data da venda é a de hoje.\n\n` +
+        `Só para veículo do *Rio de Janeiro*. O vendedor é o proprietário atual.\n\n` +
+        // Texto do dono (17/12/2026): o cliente aceita isto antes de informar a placa.
+        `⚠️ *ATENÇÃO:* o endereço é buscado no sistema pelo CPF e será impresso no ATPVe a última localização. Se você não pode ter como endereço o do sistema (o que vier da busca), use a consulta da plataforma. A data da venda será sempre a do dia do pedido. *Não aceitaremos reclamações posteriores.*\n\n` +
         `Informe a *placa* do veículo (ex.: ABC1D23):`);
     }
     await salvarSessaoBot(chave, user.id, 'placa', { serviceId: id });

@@ -20,16 +20,12 @@
 
       <div id="pg-pos-nota" class="hidden rounded-xl px-3 py-2 text-xs font-bold text-center" style="background:rgba(250,204,21,.2);color:#fde68a;">🧾 Sua conta é pós-paga: as consultas vão para a fatura. Este aviso é informativo, para você conhecer a novidade.</div>
 
-      <!-- Contagem regressiva -->
-      <div class="rounded-2xl p-3 text-center pg-vidro">
-        <div class="text-[11px] font-bold uppercase tracking-wider" style="color:#fde047;">⏳ Vale para as consultas a partir de 15/12/2026</div>
-        <div class="flex justify-center gap-2 mt-2">
-          <div class="pg-tempo"><b id="pg-d">--</b><span>dias</span></div>
-          <div class="pg-tempo"><b id="pg-h">--</b><span>horas</span></div>
-          <div class="pg-tempo"><b id="pg-m">--</b><span>min</span></div>
-          <div class="pg-tempo"><b id="pg-s">--</b><span>seg</span></div>
-        </div>
-        <div class="text-[11px] mt-2" style="color:#c7d2fe;">Antes disso, só o CRLV-e Rio de Janeiro já funciona assim — <b class="text-white">salvo se o teste não for aprovado até o dia 15</b>. O Cancelamento de ATPV-e fica de fora: segue por saldo.</div>
+      <!-- Aviso da ATPVe Rio pelo WhatsApp (dono, 17/12/2026; no lugar da contagem regressiva) -->
+      <div class="rounded-2xl p-4 text-center pg-vidro space-y-2">
+        <div class="text-sm font-black uppercase tracking-wider" style="color:#fde047;">📢 Atenção</div>
+        <div class="text-base font-extrabold leading-snug">Agora temos emissão do ATPVe Rio pelo WhatsApp, inserindo apenas <span style="color:#86efac;">Placa, número do CPF do comprador e Valor da venda</span>.</div>
+        <div class="text-sm font-black">Valor da consulta: <span style="color:#fde047;">R$ 65,00</span></div>
+        <div class="text-xs leading-relaxed" style="color:#e0e7ff;"><b class="text-white">Observação:</b> o endereço é buscado no sistema pelo CPF e será impresso no ATPVe a última localização que está no sistema. A data da venda será sempre a do dia do pedido.</div>
       </div>
 
       <div class="grid md:grid-cols-2 gap-4 items-start">
@@ -90,9 +86,6 @@
 #popup-pagamento .pg-selo { color: #052e16; background: linear-gradient(90deg,#fde047,#facc15,#fde047); background-size: 200% 100%; animation: pgFita 2.5s linear infinite; }
 #popup-pagamento .pg-degrade { background: linear-gradient(90deg,#67e8f9,#fde047,#86efac,#67e8f9); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: pgFita 3s linear infinite; }
 #popup-pagamento .pg-vidro { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); }
-#popup-pagamento .pg-tempo { min-width: 54px; padding: 6px 4px; border-radius: 12px; background: rgba(0,0,0,.3); }
-#popup-pagamento .pg-tempo b { display: block; font-size: 22px; font-weight: 900; line-height: 1; font-variant-numeric: tabular-nums; }
-#popup-pagamento .pg-tempo span { font-size: 10px; color: #a5b4fc; text-transform: uppercase; letter-spacing: .05em; }
 #popup-pagamento .pg-chip { font-size: 11px; line-height: 1.3; color: #e0e7ff; background: rgba(255,255,255,.08); border: 1.5px solid rgba(255,255,255,.2); border-radius: 12px; padding: 7px 6px; transition: all .2s; }
 #popup-pagamento .pg-chip b { color: #fde047; font-size: 13px; }
 #popup-pagamento .pg-chip:hover, #popup-pagamento .pg-op:hover { transform: translateY(-2px); }
@@ -135,22 +128,11 @@
 
 // ── Popup "Nova forma de pagamento" ──────────────────────────────────────────
 (function () {
-  const INICIO_GERAL = Date.UTC(2026, 11, 15, 3, 0, 0); // 15/12/2026 00:00 em Brasília (UTC-3)
   const CHAVE = 'popupPagamentoLido_v1';
   const SVCS = { crlv: { nome: 'CRLV-e Rio de Janeiro', preco: 'R$ 20,00' } };
-  let svc = 'crlv', forma = 'avulso', resultado = 'ok', timer = null;
+  let svc = 'crlv', forma = 'avulso', resultado = 'ok';
 
   const el = id => document.getElementById(id);
-  const pad = n => String(n).padStart(2, '0');
-
-  function tique() {
-    let ms = Math.max(0, INICIO_GERAL - Date.now());
-    const d = Math.floor(ms / 864e5); ms -= d * 864e5;
-    const h = Math.floor(ms / 36e5); ms -= h * 36e5;
-    const m = Math.floor(ms / 6e4); ms -= m * 6e4;
-    const s = Math.floor(ms / 1e3);
-    el('pg-d').textContent = d; el('pg-h').textContent = pad(h); el('pg-m').textContent = pad(m); el('pg-s').textContent = pad(s);
-  }
 
   function qr() {
     // Desenho decorativo (não é QR de verdade): cantos fixos + miolo aleatório.
@@ -209,12 +191,11 @@
     m.classList.remove('hidden'); m.style.opacity = ''; m.style.transform = '';
     svc = 'crlv'; forma = 'avulso'; resultado = 'ok';
     el('pg-ciente').checked = false; el('pg-ok').disabled = true;
-    palco(); tique(); clearInterval(timer); timer = setInterval(tique, 1000);
+    palco();
   };
 
   window.fecharPopupPagamento = function (lido) {
     const m = el('popup-pagamento'); if (!m) return;
-    clearInterval(timer);
     m.style.transition = 'opacity .3s,transform .3s'; m.style.opacity = '0'; m.style.transform = 'scale(.95)';
     setTimeout(() => m.classList.add('hidden'), 300);
   };
