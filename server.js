@@ -25821,6 +25821,11 @@ const BROADCAST_OPTS_CONSULTAR_GERAL = { ...BROADCAST_OPTS_GERAL, canal: 'consul
 // Data de hoje no fuso de Brasilia (AAAA-MM-DD).
 const hojeBroadcast = () => new Date(Date.now() - TZ_BR_OFFSET_MS).toISOString().slice(0, 10);
 
+// Campanhas automaticas pausadas (dono, 17/12/2026): o WhatsApp restringiu o
+// numero novo depois do aviso em massa. Os crons voltam sozinhos nesta data; o
+// disparo manual do admin nao e afetado.
+const BROADCAST_VOLTA = '2026-12-26';
+
 // Trava contra execucao repetida do cron (a Vercel pode chamar duas vezes):
 // so um processo leva o disparo se o ultimo saiu ha mais de `minutos`.
 async function reservarDisparoBroadcast(canal, minutos) {
@@ -25852,6 +25857,8 @@ async function cronBroadcast(req, res, opts, { inicio, cadenciaDias = 1, travaMi
     return res.status(401).json({ error: 'Unauthorized' });
   }
   try {
+    if (hojeBroadcast() < BROADCAST_VOLTA)
+      return res.json({ success: true, skipped: `campanhas pausadas até ${BROADCAST_VOLTA}` });
     if (inicio) {
       const dias = Math.round((Date.parse(hojeBroadcast()) - Date.parse(inicio)) / 86400000);
       if (dias < 0) return res.json({ success: true, skipped: `disparos começam em ${inicio}` });
