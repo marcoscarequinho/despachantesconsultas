@@ -13,7 +13,6 @@
     <div class="relative p-5 sm:p-6 space-y-4 text-white">
       <div class="text-center">
         <div class="flex justify-center mb-3"><div class="pg-icone w-16 h-16 rounded-full flex items-center justify-center text-3xl">💸</div></div>
-        <div class="inline-block text-[11px] font-black tracking-widest uppercase px-3 py-1 rounded-full pg-selo">🧪 Em fase de teste</div>
         <h2 class="text-2xl sm:text-3xl font-black leading-tight mt-2">Mais uma forma de pagar: <span class="pg-degrade">só esta consulta</span></h2>
         <div class="text-sm font-semibold mt-1" style="color:#c7d2fe;">Não saiu a consulta? <b class="text-white">O PIX volta para você.</b> Sem ligar, sem pedir.</div>
       </div>
@@ -83,7 +82,6 @@
 #popup-pagamento .pg-brilho-2 { background: radial-gradient(circle, rgba(52,211,153,.35), transparent 65%); animation-delay: -3.5s; }
 #popup-pagamento .pg-fita { background: linear-gradient(90deg,#6366f1,#22d3ee,#34d399,#fde047,#f97316,#6366f1); background-size: 200% 100%; animation: pgFita 3s linear infinite; }
 #popup-pagamento .pg-icone { background: linear-gradient(135deg,#6366f1,#22d3ee); animation: pgPulso 1.8s ease-out infinite, pgBalanca 2.6s ease-in-out infinite; }
-#popup-pagamento .pg-selo { color: #052e16; background: linear-gradient(90deg,#fde047,#facc15,#fde047); background-size: 200% 100%; animation: pgFita 2.5s linear infinite; }
 #popup-pagamento .pg-degrade { background: linear-gradient(90deg,#67e8f9,#fde047,#86efac,#67e8f9); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: pgFita 3s linear infinite; }
 #popup-pagamento .pg-vidro { background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.16); }
 #popup-pagamento .pg-chip { font-size: 11px; line-height: 1.3; color: #e0e7ff; background: rgba(255,255,255,.08); border: 1.5px solid rgba(255,255,255,.2); border-radius: 12px; padding: 7px 6px; transition: all .2s; }
