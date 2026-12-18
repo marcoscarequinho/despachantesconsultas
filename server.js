@@ -3013,6 +3013,12 @@ async function initDB() {
   `);
   await pool.query(`ALTER TABLE mensagens_usuario ADD COLUMN IF NOT EXISTS comunicado_id INTEGER REFERENCES comunicados(id) ON DELETE SET NULL`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_mensagens_usuario_comunicado ON mensagens_usuario (comunicado_id) WHERE comunicado_id IS NOT NULL`);
+  // Anexo da mensagem do admin (18/12/2026): um arquivo por mensagem, guardado no
+  // próprio banco (a Vercel não tem disco). As listagens NUNCA selecionam
+  // anexo_dados — só o download.
+  await pool.query(`ALTER TABLE mensagens_usuario ADD COLUMN IF NOT EXISTS anexo_nome VARCHAR(200)`);
+  await pool.query(`ALTER TABLE mensagens_usuario ADD COLUMN IF NOT EXISTS anexo_tipo VARCHAR(100)`);
+  await pool.query(`ALTER TABLE mensagens_usuario ADD COLUMN IF NOT EXISTS anexo_dados BYTEA`);
   // Revendedores (23/10/2026): só o admin cadastra. O vínculo cliente →
   // revendedor é revendedor_id, separado de referred_by — este é do programa
   // de indicação (bônus de R$ 10), que é outra coisa e tem 65 contas marcadas.
@@ -23269,6 +23275,62 @@ function lerTextoMensagem(body) {
   return { texto };
 }
 
+// Anexo: o corpo da Vercel é 4,5 MB e o arquivo vai em base64 dentro do JSON,
+// então o teto é 3 MB de arquivo.
+const MENSAGEM_ANEXO_MAX_BYTES = 3 * 1024 * 1024;
+const MENSAGEM_ANEXO_TIPOS = {
+  pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+  webp: 'image/webp', gif: 'image/gif', txt: 'text/plain; charset=utf-8',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  zip: 'application/zip',
+};
+// Lê { anexo: { nome, base64 } } do corpo. O tipo vem da extensão (lista fechada),
+// nunca do que o navegador diz, e é servido sempre como download.
+function lerAnexoMensagem(body) {
+  const a = body?.anexo;
+  if (!a) return { anexo: null };
+  const nome = String(a.nome || '').replace(/[\\/\r\n"]/g, '_').trim().slice(0, 150);
+  const ext = (nome.split('.').pop() || '').toLowerCase();
+  const tipo = MENSAGEM_ANEXO_TIPOS[ext];
+  if (!nome || !tipo) return { error: 'Tipo de arquivo não aceito. Use PDF, imagem, Word, Excel, TXT ou ZIP.' };
+  const dados = Buffer.from(String(a.base64 || ''), 'base64');
+  if (!dados.length) return { error: 'O arquivo está vazio.' };
+  if (dados.length > MENSAGEM_ANEXO_MAX_BYTES) return { error: 'O arquivo passou de 3 MB.' };
+  if (ext === 'pdf' && dados.slice(0, 4).toString() !== '%PDF') return { error: 'O arquivo não é um PDF válido.' };
+  return { anexo: { nome, tipo, dados } };
+}
+function enviarAnexoMensagem(res, row) {
+  if (!row || !row.anexo_dados) return res.status(404).json({ error: 'Anexo não encontrado.' });
+  res.setHeader('Content-Type', row.anexo_tipo || 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(row.anexo_nome || 'anexo')}`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.send(row.anexo_dados);
+}
+// Admin baixa qualquer anexo; o cliente só os da própria conversa.
+app.get('/api/admin/mensagens/:mid/anexo', requireAuth, requireSuperAdmin, async (req, res) => {
+  try {
+    await ensureDbReady();
+    const r = await pool.query(`SELECT anexo_nome, anexo_tipo, anexo_dados FROM mensagens_usuario WHERE id=$1`, [parseInt(req.params.mid, 10)]);
+    enviarAnexoMensagem(res, r.rows[0]);
+  } catch (err) {
+    console.error('Erro ao baixar anexo (admin):', err.message);
+    res.status(500).json({ error: 'Erro ao baixar o anexo.' });
+  }
+});
+app.get('/api/mensagens/:mid/anexo', requireAuth, async (req, res) => {
+  try {
+    await ensureDbReady();
+    const r = await pool.query(`SELECT anexo_nome, anexo_tipo, anexo_dados FROM mensagens_usuario WHERE id=$1 AND user_id=$2`, [parseInt(req.params.mid, 10), req.user.id]);
+    enviarAnexoMensagem(res, r.rows[0]);
+  } catch (err) {
+    console.error('Erro ao baixar anexo:', err.message);
+    res.status(500).json({ error: 'Erro ao baixar o anexo.' });
+  }
+});
+
 // ── ADMIN: GET /api/admin/mensagens ──────────────────────────────────────────
 // Caixa de entrada do admin: uma linha por cliente com conversa, as que têm
 // resposta nova primeiro. É o que alimenta o alerta ao abrir o admin e o selo
@@ -23369,7 +23431,7 @@ app.get('/api/admin/users/:id/mensagens', requireAuth, requireSuperAdmin, async 
         WHERE user_id=$1 AND autor='usuario' AND lida_em IS NULL`, [userId]
     );
     const m = await pool.query(
-      `SELECT id, autor, texto, lida_em, created_at FROM mensagens_usuario
+      `SELECT id, autor, texto, lida_em, created_at, anexo_nome FROM mensagens_usuario
         WHERE user_id=$1 ORDER BY created_at, id`, [userId]
     );
     res.json({ usuario: u.rows[0], mensagens: m.rows });
@@ -23382,15 +23444,22 @@ app.get('/api/admin/users/:id/mensagens', requireAuth, requireSuperAdmin, async 
 // ── ADMIN: POST /api/admin/users/:id/mensagens ───────────────────────────────
 app.post('/api/admin/users/:id/mensagens', requireAuth, requireSuperAdmin, async (req, res) => {
   const userId = parseInt(req.params.id, 10);
-  const { texto, error } = lerTextoMensagem(req.body);
+  const { anexo, error: erroAnexo } = lerAnexoMensagem(req.body);
+  if (erroAnexo) return res.status(400).json({ error: erroAnexo });
+  // Com anexo, o texto é opcional.
+  let texto, error;
+  if (anexo && !String(req.body?.texto || '').trim()) texto = '';
+  else ({ texto, error } = lerTextoMensagem(req.body));
   if (error) return res.status(400).json({ error });
   try {
     await ensureDbReady();
     const u = await pool.query('SELECT id FROM users WHERE id=$1', [userId]);
     if (!u.rows.length) return res.status(404).json({ error: 'Usuário não encontrado.' });
     const r = await pool.query(
-      `INSERT INTO mensagens_usuario (user_id, autor, texto) VALUES ($1, 'admin', $2)
-       RETURNING id, autor, texto, lida_em, created_at`, [userId, texto]
+      `INSERT INTO mensagens_usuario (user_id, autor, texto, anexo_nome, anexo_tipo, anexo_dados)
+       VALUES ($1, 'admin', $2, $3, $4, $5)
+       RETURNING id, autor, texto, lida_em, created_at, anexo_nome`,
+      [userId, texto, anexo?.nome || null, anexo?.tipo || null, anexo?.dados || null]
     );
     console.log(`[admin] mensagem #${r.rows[0].id} enviada ao painel do user ${userId}`);
     res.json({ success: true, mensagem: r.rows[0] });
@@ -23408,7 +23477,7 @@ app.get('/api/mensagens', requireAuth, async (req, res) => {
   try {
     await ensureDbReady();
     const m = await pool.query(
-      `SELECT id, autor, texto, lida_em, created_at FROM mensagens_usuario
+      `SELECT id, autor, texto, lida_em, created_at, anexo_nome FROM mensagens_usuario
         WHERE user_id=$1 ORDER BY created_at, id`, [req.user.id]
     );
     const naoLidas = m.rows.filter(x => x.autor === 'admin' && !x.lida_em).length;

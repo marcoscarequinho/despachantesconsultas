@@ -1724,7 +1724,8 @@ function renderMensagemBolha(m) {
   return `<div class="flex ${doAdmin ? 'justify-start' : 'justify-end'}">
     <div class="max-w-[85%] rounded-lg px-3 py-2 text-sm ${doAdmin ? 'bg-rose-50 border border-rose-200 text-gray-800' : 'bg-blue-600 text-white'}">
       <div class="text-[11px] font-semibold mb-0.5 ${doAdmin ? 'text-rose-700' : 'text-blue-100'}">${doAdmin ? 'MC Despachadoria' : 'Você'}</div>
-      <div style="white-space:pre-wrap;word-break:break-word">${escapeHtml(m.texto)}</div>
+      ${m.texto ? `<div style="white-space:pre-wrap;word-break:break-word">${escapeHtml(m.texto)}</div>` : ''}
+      ${m.anexo_nome ? `<a href="/api/mensagens/${m.id}/anexo" download class="underline font-medium block mt-1 ${doAdmin ? 'text-rose-700' : 'text-white'}">📎 ${escapeHtml(m.anexo_nome)}</a>` : ''}
       <div class="text-[10px] mt-1 ${doAdmin ? 'text-gray-400' : 'text-blue-100'}">${fmtDate(m.created_at)}</div>
     </div>
   </div>`;

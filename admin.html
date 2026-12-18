@@ -1355,6 +1355,14 @@
         <textarea id="msg-texto" rows="4" maxlength="2000" class="input-field"
           placeholder="Ex.: Olá! O WhatsApp do seu cadastro não está recebendo nossas mensagens. Atualize em Perfil ou responda aqui com o número certo."></textarea>
       </div>
+      <div class="flex items-center gap-2 text-xs text-gray-600">
+        <label class="btn-ghost cursor-pointer !py-1 !px-3">📎 Anexar arquivo
+          <input type="file" id="msg-arquivo" class="hidden" onchange="msgArquivoEscolhido(this)"
+            accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.txt,.doc,.docx,.xls,.xlsx,.zip">
+        </label>
+        <span id="msg-arquivo-nome" class="truncate">Nenhum arquivo (PDF, imagem, Word, Excel, TXT ou ZIP, até 3 MB)</span>
+        <button type="button" id="msg-arquivo-limpar" onclick="msgArquivoLimpar()" class="hidden text-rose-600 font-bold">✕</button>
+      </div>
       <div class="flex gap-3">
         <button id="msg-enviar-btn" onclick="enviarMensagemCliente()" class="btn-primary flex-1 justify-center">💬 Enviar ao painel do cliente</button>
         <button onclick="closeModal('modal-mensagens')" class="btn-ghost flex-1 justify-center">Fechar</button>
@@ -2854,7 +2862,8 @@ function renderThreadMensagens(mensagens) {
       : 'resposta do cliente';
     return `<div class="flex ${doAdmin ? 'justify-end' : 'justify-start'}">
       <div class="max-w-[85%] rounded-lg px-3 py-2 text-sm ${doAdmin ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-800'}">
-        <div style="white-space:pre-wrap;word-break:break-word">${escMsg(m.texto)}</div>
+        ${m.texto ? `<div style="white-space:pre-wrap;word-break:break-word">${escMsg(m.texto)}</div>` : ''}
+        ${m.anexo_nome ? `<a href="/api/admin/mensagens/${m.id}/anexo" class="underline font-medium block mt-1" download>📎 ${escMsg(m.anexo_nome)}</a>` : ''}
         <div class="text-[10px] mt-1 ${doAdmin ? 'text-blue-100' : 'text-gray-500'}">${fmtDate(m.created_at)} · ${status}</div>
       </div>
     </div>`;
@@ -2871,6 +2880,7 @@ async function openMensagensById(id) {
   document.getElementById('msg-user-name').textContent = u ? u.name : '...';
   document.getElementById('msg-user-phone').textContent = u ? (u.phone || 'não informado') : '...';
   document.getElementById('msg-texto').value = '';
+  msgArquivoLimpar();
   document.getElementById('msg-thread').innerHTML = '<p class="text-center text-xs text-gray-400 py-6">Carregando...</p>';
   closeModal('modal-alerta-mensagens');
   openModal('modal-mensagens');
@@ -3016,21 +3026,45 @@ async function enviarComunicado() {
   finally { btn.disabled = false; }
 }
 
+function msgArquivoEscolhido(inp) {
+  const f = inp.files[0];
+  if (f && f.size > 3 * 1024 * 1024) { toast('O arquivo passou de 3 MB.', 'error'); inp.value = ''; }
+  const ok = inp.files[0];
+  document.getElementById('msg-arquivo-nome').textContent = ok ? `${ok.name} (${(ok.size / 1024).toFixed(0)} KB)` : 'Nenhum arquivo (PDF, imagem, Word, Excel, TXT ou ZIP, até 3 MB)';
+  document.getElementById('msg-arquivo-limpar').classList.toggle('hidden', !ok);
+}
+function msgArquivoLimpar() {
+  document.getElementById('msg-arquivo').value = '';
+  msgArquivoEscolhido(document.getElementById('msg-arquivo'));
+}
+function lerArquivoBase64(f) {
+  return new Promise((ok, erro) => {
+    const fr = new FileReader();
+    fr.onload = () => ok(String(fr.result).split(',')[1] || '');
+    fr.onerror = () => erro(fr.error);
+    fr.readAsDataURL(f);
+  });
+}
+
 async function enviarMensagemCliente() {
   const id = document.getElementById('msg-user-id').value;
   const texto = document.getElementById('msg-texto').value.trim();
-  if (!texto) { toast('Escreva a mensagem.', 'error'); return; }
+  const arquivo = document.getElementById('msg-arquivo').files[0];
+  if (!texto && !arquivo) { toast('Escreva a mensagem ou anexe um arquivo.', 'error'); return; }
   const btn = document.getElementById('msg-enviar-btn');
   btn.disabled = true;
   try {
+    const corpo = { texto };
+    if (arquivo) corpo.anexo = { nome: arquivo.name, base64: await lerArquivoBase64(arquivo) };
     const r = await fetch(`/api/admin/users/${id}/mensagens`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ texto }),
+      body: JSON.stringify(corpo),
     });
     const d = await r.json();
     if (!r.ok) { toast(d.error || 'Erro ao enviar.', 'error'); return; }
     document.getElementById('msg-texto').value = '';
+    msgArquivoLimpar();
     toast('Mensagem enviada ao painel do cliente.');
     const r2 = await fetch(`/api/admin/users/${id}/mensagens`);
     if (r2.ok) renderThreadMensagens((await r2.json()).mensagens || []);
