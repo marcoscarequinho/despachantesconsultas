@@ -4027,7 +4027,7 @@ const DOMINIO_PROPRIO_PRAZO_HORAS = 48;
 const DOMINIO_PROPRIO_MAX_OPCOES = 5;
 const DOMINIO_RENOVAR_DIAS_ANTES = 30;
 const DOMINIO_CARENCIA_DIAS = 7;
-const DOMINIO_AVISO_WHATSAPP = '5522992090682';
+const DOMINIO_AVISO_WHATSAPP = '5522999951574';
 
 // "https://www.MeuSite.com.br/x" → "meusite.com.br". O www é tirado para
 // guardar e comparar sempre do mesmo jeito (o Host da requisição também).
@@ -13343,7 +13343,7 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       let whatsapp = '';
       if (whatsRaw) {
         if (whatsRaw.length < 10 || whatsRaw.length > 13)
-          return res.status(400).json({ error: 'WhatsApp do signatário inválido. Informe DDD + número (ex.: 22992090682).' });
+          return res.status(400).json({ error: 'WhatsApp do signatário inválido. Informe DDD + número (ex.: 22999951574).' });
         whatsapp = '+' + (whatsRaw.length >= 12 ? whatsRaw : `55${whatsRaw}`);
       }
 
@@ -17850,7 +17850,7 @@ app.post('/api/admin/api-cobrancas/:id/cobrar', requireAuth, requireSuperAdmin, 
     // Reenvio sem telefone no corpo: reutiliza o número da cobrança anterior.
     if (!phone) phone = q.charge_phone || '';
     if (phone.length < 10 || phone.length > 13)
-      return res.status(400).json({ error: 'Telefone inválido. Informe DDD + número (ex.: 22992090682).' });
+      return res.status(400).json({ error: 'Telefone inválido. Informe DDD + número (ex.: 22999951574).' });
 
     let placa = '';
     try { placa = (JSON.parse(q.params || '{}').placa || '').toUpperCase(); } catch {}
@@ -19045,7 +19045,7 @@ const COMISSAO_ENVIO_AUTOMATICO = false;
 // comissão a receber" da Visão Geral do painel dele).
 const COMISSAO_MINIMO_SAQUE = 50.00;
 // WhatsApp que recebe o "Quero receber minha comissão" do parceiro.
-const COMISSAO_WHATSAPP_DONO = '5522992090682';
+const COMISSAO_WHATSAPP_DONO = '5522999951574';
 // O Payouts recusa transferência abaixo de R$ 1,00: comissão menor espera
 // somar com a próxima.
 const PAYOUT_MINIMO = 1.00;
@@ -25585,7 +25585,7 @@ app.get('/consulta-avulsa', async (req, res) => {
     '<meta name="robots" content="noindex"><title>Consulta Avulsa desativada</title></head>' +
     '<body style="font-family:sans-serif;max-width:32rem;margin:3rem auto;padding:0 1rem;text-align:center">' +
     `<h1>Consulta avulsa desativada</h1><p>${PUBLIC_ATPVE_DESATIVADA_MSG}</p>` +
-    '<p><a href="/entrar">Entrar</a> · <a href="/cadastrar">Criar conta</a> · <a href="https://wa.me/5522992090682">WhatsApp (22) 99209-0682</a></p></body></html>');
+    '<p><a href="/entrar">Entrar</a> · <a href="/cadastrar">Criar conta</a> · <a href="https://wa.me/5522999951574">WhatsApp (22) 99995-1574</a></p></body></html>');
   res.sendFile(path.join(__dirname, 'consulta-avulsa.html'));
 });
 app.get('/painel', requirePageAuth, (req, res) => {
@@ -25644,7 +25644,7 @@ const BROADCAST_CAMPANHA_CONSULTAR = {
   semVideo: true,
   imagem: path.join(__dirname, 'assets', 'promo-consultar-whatsapp.jpg'),
   legenda:
-`PARA VOCÊ FAZER PARTE DESSE GRUPO SELETO DE PARCEIROS E INDICAR O SERVIÇO AO SEU CLIENTE É PRECISO QUE ESTEJA CADASTRADO NA NOSSA PLATAFORMA, USUARIOS JÁ CADASTRADO JÁ TEM SEU USO ATIVO É SÓ ENTRAR NO NUMERO 2299209-0682 E ENVIA UMA MENSAGEM COM ESSE COMANDO: @consultar
+`PARA VOCÊ FAZER PARTE DESSE GRUPO SELETO DE PARCEIROS E INDICAR O SERVIÇO AO SEU CLIENTE É PRECISO QUE ESTEJA CADASTRADO NA NOSSA PLATAFORMA, USUARIOS JÁ CADASTRADO JÁ TEM SEU USO ATIVO É SÓ ENTRAR NO NUMERO 2299995-1574 E ENVIA UMA MENSAGEM COM ESSE COMANDO: @consultar
 
 https://www.despachantesconsultas.com.br/`,
 };
