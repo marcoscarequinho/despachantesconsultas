@@ -857,6 +857,14 @@
         </div>
         <textarea id="comunicado-texto" rows="4" maxlength="2000" class="input-field"
           placeholder="Ex.: Atenção: amanhã, das 8h às 10h, o sistema do Detran estará em manutenção."></textarea>
+        <div class="flex items-center gap-2 text-xs text-gray-600">
+          <label class="btn-ghost cursor-pointer !py-1 !px-3">📎 Anexar arquivo
+            <input type="file" id="com-arquivo" class="hidden" onchange="comArquivoEscolhido(this)"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.gif,.txt,.doc,.docx,.xls,.xlsx,.zip">
+          </label>
+          <span id="com-arquivo-nome" class="truncate">Nenhum arquivo (até 3 MB)</span>
+          <button type="button" id="com-arquivo-limpar" onclick="comArquivoLimpar()" class="hidden text-rose-600 font-bold">✕</button>
+        </div>
         <div class="flex justify-end">
           <button id="comunicado-enviar-btn" onclick="enviarComunicado()" class="btn-primary">📢 Enviar para todos</button>
         </div>
@@ -2999,6 +3007,7 @@ async function loadComunicados() {
       ? '<div class="text-xs font-semibold text-gray-500 pt-2">Enviados</div>' + d.comunicados.map(c => `
         <div class="bg-gray-50 border border-gray-200 rounded-lg px-3 py-2">
           <div class="text-sm text-gray-800" style="white-space:pre-wrap;word-break:break-word">${escMsg(c.texto)}</div>
+          ${c.anexo_nome ? `<div class="text-xs text-gray-600 mt-1">📎 ${escMsg(c.anexo_nome)}</div>` : ''}
           <div class="text-[11px] text-gray-500 mt-1">${fmtDate(c.created_at)} · enviado a ${c.total} · <strong>lido por ${c.lidas}</strong>${c.total ? ` (${Math.round(c.lidas * 100 / c.total)}%)` : ''}</div>
         </div>`).join('')
       : '';
@@ -3007,19 +3016,23 @@ async function loadComunicados() {
 
 async function enviarComunicado() {
   const texto = document.getElementById('comunicado-texto').value.trim();
-  if (!texto) { toast('Escreva a mensagem.', 'error'); return; }
+  const arquivo = document.getElementById('com-arquivo').files[0];
+  if (!texto && !arquivo) { toast('Escreva a mensagem ou anexe um arquivo.', 'error'); return; }
   if (!confirm(`Enviar esta mensagem para TODOS os ${comunicadoDestinatarios} clientes ativos?\n\nEla abre em destaque no painel de cada um e não dá para desfazer.`)) return;
   const btn = document.getElementById('comunicado-enviar-btn');
   btn.disabled = true;
   try {
+    const corpo = { texto };
+    if (arquivo) corpo.anexo = { nome: arquivo.name, base64: await lerArquivoBase64(arquivo) };
     const r = await fetch('/api/admin/comunicados', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ texto }),
+      body: JSON.stringify(corpo),
     });
     const d = await r.json();
     if (!r.ok) { toast(d.error || 'Erro ao enviar.', 'error'); return; }
     document.getElementById('comunicado-texto').value = '';
+    comArquivoLimpar();
     toast(`Mensagem enviada para ${d.total} cliente(s).`);
     loadComunicados();
   } catch { toast('Erro de conexão.', 'error'); }
@@ -3032,6 +3045,17 @@ function msgArquivoEscolhido(inp) {
   const ok = inp.files[0];
   document.getElementById('msg-arquivo-nome').textContent = ok ? `${ok.name} (${(ok.size / 1024).toFixed(0)} KB)` : 'Nenhum arquivo (PDF, imagem, Word, Excel, TXT ou ZIP, até 3 MB)';
   document.getElementById('msg-arquivo-limpar').classList.toggle('hidden', !ok);
+}
+function comArquivoEscolhido(inp) {
+  const f = inp.files[0];
+  if (f && f.size > 3 * 1024 * 1024) { toast('O arquivo passou de 3 MB.', 'error'); inp.value = ''; }
+  const ok = inp.files[0];
+  document.getElementById('com-arquivo-nome').textContent = ok ? `${ok.name} (${(ok.size / 1024).toFixed(0)} KB)` : 'Nenhum arquivo (até 3 MB)';
+  document.getElementById('com-arquivo-limpar').classList.toggle('hidden', !ok);
+}
+function comArquivoLimpar() {
+  document.getElementById('com-arquivo').value = '';
+  comArquivoEscolhido(document.getElementById('com-arquivo'));
 }
 function msgArquivoLimpar() {
   document.getElementById('msg-arquivo').value = '';

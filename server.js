@@ -3019,6 +3019,12 @@ async function initDB() {
   await pool.query(`ALTER TABLE mensagens_usuario ADD COLUMN IF NOT EXISTS anexo_nome VARCHAR(200)`);
   await pool.query(`ALTER TABLE mensagens_usuario ADD COLUMN IF NOT EXISTS anexo_tipo VARCHAR(100)`);
   await pool.query(`ALTER TABLE mensagens_usuario ADD COLUMN IF NOT EXISTS anexo_dados BYTEA`);
+  // Comunicado com anexo: o arquivo fica UMA vez em comunicados (senão seriam
+  // centenas de cópias de 3 MB); cada mensagem guarda só o nome e o download
+  // busca o arquivo no comunicado.
+  await pool.query(`ALTER TABLE comunicados ADD COLUMN IF NOT EXISTS anexo_nome VARCHAR(200)`);
+  await pool.query(`ALTER TABLE comunicados ADD COLUMN IF NOT EXISTS anexo_tipo VARCHAR(100)`);
+  await pool.query(`ALTER TABLE comunicados ADD COLUMN IF NOT EXISTS anexo_dados BYTEA`);
   // Revendedores (23/10/2026): só o admin cadastra. O vínculo cliente →
   // revendedor é revendedor_id, separado de referred_by — este é do programa
   // de indicação (bônus de R$ 10), que é outra coisa e tem 65 contas marcadas.
@@ -23313,7 +23319,9 @@ function enviarAnexoMensagem(res, row) {
 app.get('/api/admin/mensagens/:mid/anexo', requireAuth, requireSuperAdmin, async (req, res) => {
   try {
     await ensureDbReady();
-    const r = await pool.query(`SELECT anexo_nome, anexo_tipo, anexo_dados FROM mensagens_usuario WHERE id=$1`, [parseInt(req.params.mid, 10)]);
+    const r = await pool.query(`SELECT COALESCE(m.anexo_nome, c.anexo_nome) AS anexo_nome, COALESCE(m.anexo_tipo, c.anexo_tipo) AS anexo_tipo,
+              COALESCE(m.anexo_dados, c.anexo_dados) AS anexo_dados
+         FROM mensagens_usuario m LEFT JOIN comunicados c ON c.id = m.comunicado_id WHERE m.id=$1`, [parseInt(req.params.mid, 10)]);
     enviarAnexoMensagem(res, r.rows[0]);
   } catch (err) {
     console.error('Erro ao baixar anexo (admin):', err.message);
@@ -23323,7 +23331,9 @@ app.get('/api/admin/mensagens/:mid/anexo', requireAuth, requireSuperAdmin, async
 app.get('/api/mensagens/:mid/anexo', requireAuth, async (req, res) => {
   try {
     await ensureDbReady();
-    const r = await pool.query(`SELECT anexo_nome, anexo_tipo, anexo_dados FROM mensagens_usuario WHERE id=$1 AND user_id=$2`, [parseInt(req.params.mid, 10), req.user.id]);
+    const r = await pool.query(`SELECT COALESCE(m.anexo_nome, c.anexo_nome) AS anexo_nome, COALESCE(m.anexo_tipo, c.anexo_tipo) AS anexo_tipo,
+              COALESCE(m.anexo_dados, c.anexo_dados) AS anexo_dados
+         FROM mensagens_usuario m LEFT JOIN comunicados c ON c.id = m.comunicado_id WHERE m.id=$1 AND m.user_id=$2`, [parseInt(req.params.mid, 10), req.user.id]);
     enviarAnexoMensagem(res, r.rows[0]);
   } catch (err) {
     console.error('Erro ao baixar anexo:', err.message);
@@ -23376,7 +23386,7 @@ app.get('/api/admin/comunicados', requireAuth, requireSuperAdmin, async (req, re
     await ensureDbReady();
     const dest = await pool.query(`SELECT COUNT(*)::int AS n ${COMUNICADO_DESTINATARIOS_SQL}`, [SUPER_ADMIN_EMAILS]);
     const r = await pool.query(
-      `SELECT c.id, c.texto, c.total, c.created_at,
+      `SELECT c.id, c.texto, c.total, c.created_at, c.anexo_nome,
               COUNT(m.id) FILTER (WHERE m.lida_em IS NOT NULL)::int AS lidas
          FROM comunicados c
          LEFT JOIN mensagens_usuario m ON m.comunicado_id = c.id
@@ -23392,18 +23402,23 @@ app.get('/api/admin/comunicados', requireAuth, requireSuperAdmin, async (req, re
 });
 
 app.post('/api/admin/comunicados', requireAuth, requireSuperAdmin, async (req, res) => {
-  const { texto, error } = lerTextoMensagem(req.body);
+  const { anexo, error: erroAnexo } = lerAnexoMensagem(req.body);
+  if (erroAnexo) return res.status(400).json({ error: erroAnexo });
+  let texto, error;
+  if (anexo && !String(req.body?.texto || '').trim()) texto = '';
+  else ({ texto, error } = lerTextoMensagem(req.body));
   if (error) return res.status(400).json({ error });
   const client = await pool.connect();
   try {
     await ensureDbReady();
     await client.query('BEGIN');
-    const c = await client.query(`INSERT INTO comunicados (texto) VALUES ($1) RETURNING id`, [texto]);
+    const c = await client.query(`INSERT INTO comunicados (texto, anexo_nome, anexo_tipo, anexo_dados) VALUES ($1,$2,$3,$4) RETURNING id`,
+      [texto, anexo?.nome || null, anexo?.tipo || null, anexo?.dados || null]);
     const comunicadoId = c.rows[0].id;
     const ins = await client.query(
-      `INSERT INTO mensagens_usuario (user_id, autor, texto, comunicado_id)
-       SELECT id, 'admin', $2, $3 ${COMUNICADO_DESTINATARIOS_SQL}`,
-      [SUPER_ADMIN_EMAILS, texto, comunicadoId]
+      `INSERT INTO mensagens_usuario (user_id, autor, texto, comunicado_id, anexo_nome)
+       SELECT id, 'admin', $2, $3, $4 ${COMUNICADO_DESTINATARIOS_SQL}`,
+      [SUPER_ADMIN_EMAILS, texto, comunicadoId, anexo?.nome || null]
     );
     await client.query('UPDATE comunicados SET total=$2 WHERE id=$1', [comunicadoId, ins.rowCount]);
     await client.query('COMMIT');
