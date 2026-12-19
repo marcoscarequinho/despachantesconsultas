@@ -10639,17 +10639,27 @@ async function precoAtpveUf(userId, uf) {
 
 // Custo do parceiro numa consulta: o preço fixo que o admin deu a ele, senão o
 // do catálogo. É o mesmo número que ele paga quando consulta por conta própria.
-async function custoParceiro(parceiroId, service) {
+// Parceiro que veio de um cliente de outro parceiro (19/12/2026, dono): o custo
+// dele é o que o anfitrião cobra — o preço que o anfitrião pôs na página, como
+// para qualquer cliente do anfitrião — e não o do catálogo. O desconto fixo que
+// o admin der a ELE (user_service_prices) continua valendo antes de tudo.
+// `nivel` só protege contra vínculo circular (A anfitrião de B e B de A).
+async function custoParceiro(parceiroId, service, nivel = 0) {
   const r = await pool.query(
     'SELECT price FROM user_service_prices WHERE user_id=$1 AND service_id=$2', [parceiroId, service.id]
   );
-  return r.rows.length ? parseFloat(r.rows[0].price) : catalogPrice(service);
+  if (r.rows.length) return parseFloat(r.rows[0].price);
+  if (nivel < 5) {
+    const pp = await precoParceiroDoCliente(parceiroId, service, nivel + 1);
+    if (pp) return pp.venda;
+  }
+  return catalogPrice(service);
 }
 
 // { parceiroId, custo, venda } quando o usuário é cliente de um parceiro ativo
 // que pôs essa consulta na página; senão null. Se o admin subir o custo acima
 // do preço do parceiro, vale o custo: a plataforma nunca vende abaixo dele.
-async function precoParceiroDoCliente(userId, service) {
+async function precoParceiroDoCliente(userId, service, nivel = 0) {
   if (!servicoRevendavel(service)) return null;
   const r = await pool.query(
     `SELECT u.revendedor_id, pc.preco FROM users u
@@ -10660,7 +10670,7 @@ async function precoParceiroDoCliente(userId, service) {
   );
   if (!r.rows.length) return null;
   const parceiroId = r.rows[0].revendedor_id;
-  const custo = await custoParceiro(parceiroId, service);
+  const custo = await custoParceiro(parceiroId, service, nivel);
   return { parceiroId, custo, venda: Math.max(parseFloat(r.rows[0].preco), custo) };
 }
 
@@ -10722,7 +10732,14 @@ async function filtroBotClienteParceiro(userId) {
 
 // Tabela de preços de um parceiro, de uma vez (catálogo do cliente, página
 // pública, painel do parceiro): { custos: {serviceId: custo}, precos: {serviceId: preco} }.
-async function tabelaParceiro(parceiroId) {
+async function tabelaParceiro(parceiroId, nivel = 0) {
+  // Anfitrião deste parceiro (ele era cliente de outro parceiro ativo): o custo
+  // dele é o preço do anfitrião (ver custoParceiro).
+  const anf = nivel < 5 ? await pool.query(
+    `SELECT u.revendedor_id FROM users u
+       JOIN users ru ON ru.id = u.revendedor_id AND ru.role = 'reseller' AND ru.active = true
+      WHERE u.id = $1 AND u.revendedor_id <> u.id`, [parceiroId]) : { rows: [] };
+  const tabAnf = anf.rows.length ? await tabelaParceiro(anf.rows[0].revendedor_id, nivel + 1) : null;
   const [descontos, lista, escondidas] = await Promise.all([
     pool.query('SELECT service_id, price FROM user_service_prices WHERE user_id=$1', [parceiroId]),
     pool.query('SELECT service_id, preco FROM parceiro_consultas WHERE parceiro_id=$1', [parceiroId]),
@@ -10732,7 +10749,7 @@ async function tabelaParceiro(parceiroId) {
   const custos = {}, precos = {};
   descontos.rows.forEach(r => { custos[r.service_id] = parseFloat(r.price); });
   lista.rows.forEach(r => { precos[r.service_id] = parseFloat(r.preco); });
-  const custoDe = s => custos[s.id] ?? catalogPrice(s);
+  const custoDe = s => custos[s.id] ?? (tabAnf && tabAnf.vendaDe(s)) ?? catalogPrice(s);
   const vendaDe = s => (precos[s.id] != null && servicoRevendavel(s)) ? Math.max(precos[s.id], custoDe(s)) : null;
   return { custos, precos, ocultas, custoDe, vendaDe };
 }
