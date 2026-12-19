@@ -4037,11 +4037,14 @@ function normalizarDominio(v) {
   if (d.startsWith('www.')) d = d.slice(4);
   return d;
 }
-// Só .com.br (regra do dono, 25/10/2026): um nome e o sufixo, sem subdomínio.
-// O domínio da própria MC fica de fora: ele segue como sempre foi no projeto
-// da Vercel, e o "Ativo" de parceiro (adicionarDominioVercel) nunca pode
-// mexer nele.
-const DOMINIO_RE = /^(?!despachantesconsultas\.com\.br$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?|xn--[a-z0-9-]{1,59})\.com\.br$/;
+// Só .com.br (regra do dono, 25/10/2026). Desde 19/12/2026 aceita também
+// subdomínio (loja.meudominio.com.br, até 4 níveis antes do .com.br). O domínio
+// da própria MC — e qualquer subdomínio dele — fica de fora: ele segue como
+// sempre foi no projeto da Vercel, e o "Ativo" de parceiro
+// (adicionarDominioVercel) nunca pode mexer nele.
+const DOMINIO_RE = /^(?!(?:[a-z0-9-]+\.)*despachantesconsultas\.com\.br$)(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?|xn--[a-z0-9-]{1,59})\.){1,4}com\.br$/;
+// "meusite.com.br" tem 3 partes; mais que isso é subdomínio.
+const ehSubdominio = d => String(d).split('.').length > 3;
 
 // Renovação liberada a partir de DOMINIO_RENOVAR_DIAS_ANTES do vencimento (e
 // depois de vencido); antes disso o botão não aparece.
@@ -4788,7 +4791,11 @@ async function adicionarDominioVercel(dominio) {
   if (!VERCEL_TOKEN) return { ok: false, semToken: true, motivo: 'VERCEL_TOKEN não configurado — adicione o domínio à mão em Domains no projeto da Vercel.' };
   const pendente = [];
   const projeto = `/v10/projects/${encodeURIComponent(VERCEL_PROJECT_ID)}/domains`;
-  for (const corpo of [{ name: dominio }, { name: `www.${dominio}`, redirect: dominio, redirectStatusCode: 308 }]) {
+  // Subdomínio não tem o par "www." (www.loja.meusite.com.br não faz sentido).
+  const nomes = ehSubdominio(dominio)
+    ? [{ name: dominio }]
+    : [{ name: dominio }, { name: `www.${dominio}`, redirect: dominio, redirectStatusCode: 308 }];
+  for (const corpo of nomes) {
     // Domínio que já está neste projeto (adicionado à mão, até com o
     // redirecionamento ao contrário — apex → www, jsmconsultarj.com.br em
     // 11/12/2026) é aceito como está: tentar recriar o www com redirect para o
@@ -4820,7 +4827,12 @@ async function adicionarDominioVercel(dominio) {
   if (cfg && cfg.status === 200 && cfg.dados.misconfigured) {
     const ips = (cfg.dados.recommendedIPv4 || []).find(r => r.rank === 1)?.value || ['76.76.21.21'];
     const cname = String((cfg.dados.recommendedCNAME || []).find(r => r.rank === 1)?.value || 'cname.vercel-dns.com').replace(/\.$/, '');
-    pendente.push(`o DNS ainda não aponta para a Vercel — no ClouDNS: ${ips.map(ip => `A @ → ${ip}`).join(' e ')}, CNAME www → ${cname}, e apague qualquer outro A/AAAA ou redirecionamento do @ e do www`);
+    if (ehSubdominio(dominio)) {
+      const rotulo = dominio.split('.').slice(0, -3).join('.');
+      pendente.push(`o DNS ainda não aponta para a Vercel — CNAME ${rotulo} → ${cname}, e apague qualquer outro A/AAAA/CNAME desse nome`);
+    } else {
+      pendente.push(`o DNS ainda não aponta para a Vercel — no ClouDNS: ${ips.map(ip => `A @ → ${ip}`).join(' e ')}, CNAME www → ${cname}, e apague qualquer outro A/AAAA ou redirecionamento do @ e do www`);
+    }
   }
   return { ok: true, pendente };
 }
