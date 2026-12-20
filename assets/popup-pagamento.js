@@ -23,7 +23,6 @@
       <div class="rounded-2xl p-4 text-center pg-vidro space-y-2">
         <div class="text-sm font-black uppercase tracking-wider" style="color:#fde047;">📢 Atenção</div>
         <div class="text-base font-extrabold leading-snug">Agora temos emissão do ATPVe Rio pelo WhatsApp, inserindo apenas <span style="color:#86efac;">Placa, número do CPF do comprador e Valor da venda</span>.</div>
-        <div class="text-sm font-black">Valor da consulta: <span style="color:#fde047;">R$ 65,00</span></div>
         <div class="text-xs leading-relaxed" style="color:#e0e7ff;"><b class="text-white">Observação:</b> o endereço é buscado no sistema pelo CPF e será impresso no ATPVe a última localização que está no sistema. A data da venda será sempre a do dia do pedido.</div>
       </div>
 
@@ -32,7 +31,7 @@
         <div class="rounded-2xl p-3 pg-vidro space-y-3">
           <div class="text-[11px] font-bold uppercase tracking-wider" style="color:#fde047;">🎮 Simule a consulta</div>
           <div class="grid grid-cols-1 gap-2">
-            <button type="button" class="pg-chip pg-on" data-pg-svc="crlv" onclick="pgEscolherConsulta('crlv')">📄 CRLV-e Rio de Janeiro<br><b>R$ 20,00</b></button>
+            <button type="button" class="pg-chip pg-on" data-pg-svc="crlv" onclick="pgEscolherConsulta('crlv')">📄 CRLV-e Rio de Janeiro</button>
           </div>
           <div class="text-[11px] font-bold uppercase tracking-wider" style="color:#fde047;">E como você quer pagar?</div>
           <div class="space-y-1.5">
@@ -127,7 +126,7 @@
 // ── Popup "Nova forma de pagamento" ──────────────────────────────────────────
 (function () {
   const CHAVE = 'popupPagamentoLido_v1';
-  const SVCS = { crlv: { nome: 'CRLV-e Rio de Janeiro', preco: 'R$ 20,00' } };
+  const SVCS = { crlv: { nome: 'CRLV-e Rio de Janeiro' } };
   let svc = 'crlv', forma = 'avulso', resultado = 'ok';
 
   const el = id => document.getElementById(id);
@@ -151,24 +150,24 @@
     let h = '';
     if (forma === 'saldo') {
       h += p('1️⃣', 'Você clica em <b>Consultar</b> e escolhe <b>Usar saldo</b>.', 0);
-      h += p('💰', 'Os <b>' + s.preco + '</b> saem dos seus créditos.', 1);
+      h += p('💰', 'O <b>valor da consulta</b> sai dos seus créditos.', 1);
       h += p('📎', 'Recebe o PDF de <b>' + s.nome + '</b>.', 2);
       h += '<div class="pg-aviso" style="' + amarelo + '">⚠️ Saldo é para usar o Portal em qualquer consulta — não é estornável.</div>';
     } else if (forma === 'recarga') {
       h += p('1️⃣', 'Você faz uma <b>Recarga PIX</b> de qualquer valor.', 0);
       h += p('🔋', 'O valor vira <b>créditos</b> para qualquer consulta, na hora que quiser.', 1);
-      h += p('📎', 'Usa <b>' + s.nome + '</b> (' + s.preco + ') e as outras que precisar.', 2);
+      h += p('📎', 'Usa <b>' + s.nome + '</b> e as outras que precisar.', 2);
       h += '<div class="pg-aviso" style="' + amarelo + '">⚠️ Recarga é saldo do Portal: <b>não há estorno</b>, salvo valor muito alto por engano.</div>';
     } else {
       h += p('1️⃣', 'Você informa a placa e escolhe <b>Pague Apenas Esta Consulta</b>.', 0);
-      h += '<div class="pg-passo" style="animation-delay:.25s"><span>🔳</span><div>Aparece na hora o <b>QR Code e o copia e cola</b> de ' + s.preco + ' — só da ' + s.nome + '.<div class="mt-2">' + qr() + '</div></div></div>';
+      h += '<div class="pg-passo" style="animation-delay:.25s"><span>🔳</span><div>Aparece na hora o <b>QR Code e o copia e cola</b> da consulta — só da ' + s.nome + '.<div class="mt-2">' + qr() + '</div></div></div>';
       h += p('⚡', 'Pagou? A consulta roda sozinha.', 2);
       h += '<div class="pg-res" role="group" aria-label="Resultado da consulta"><button type="button" class="' + (resultado === 'ok' ? 'pg-on' : '') + '" onclick="pgResultado(\'ok\')">✅ A consulta saiu</button><button type="button" class="' + (resultado === 'erro' ? 'pg-on' : '') + '" onclick="pgResultado(\'erro\')">❌ Não saiu</button></div>';
       if (resultado === 'ok') {
         h += p('📎', 'Você recebe o <b>PDF</b> na tela e no histórico. Pronto!', 3);
       } else {
         h += p('↩️', 'O PIX é <b>devolvido automaticamente</b> para a conta de quem pagou — <b>sem você pedir</b>.', 3);
-        h += '<div class="pg-aviso" style="background:rgba(74,222,128,.2);color:#bbf7d0;">💚 Dinheiro de volta: ' + s.preco + ' no PIX de origem.</div>';
+        h += '<div class="pg-aviso" style="background:rgba(74,222,128,.2);color:#bbf7d0;">💚 Dinheiro de volta no PIX de origem.</div>';
       }
     }
     el('pg-palco').innerHTML = h;
