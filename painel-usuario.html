@@ -369,6 +369,9 @@
              servida pelo site), acima dos Parceiros (pedido do dono,
              03/11/2026). Escondido para cliente de parceiro: a página leva a
              marca Despachantes Consultas. Mostrado em carregarDados(). -->
+        <!-- Consulta do Portal SENATRAN: Super Destaque acima do Agendamento
+             Detran RJ (pedido do dono, 20/12/2026). renderSenatranDestaque(). -->
+        <div id="catalog-senatran-destaque" class="hidden mb-3"></div>
         <a id="btn-agendamento-detran" href="/extensao-chrome" target="_blank" rel="noopener"
           class="hidden mb-3 flex items-center gap-3 bg-gradient-to-r from-blue-800 to-blue-600 hover:from-blue-900 hover:to-blue-700 text-white rounded-xl px-4 py-3 shadow">
           <span class="text-2xl flex-shrink-0">📅</span>
@@ -3357,6 +3360,36 @@ function renderWhatsappDestaque() {
     </details>`;
 }
 
+// Super Destaque da Consulta do Portal SENATRAN, acima do Agendamento Detran RJ.
+// Some quando a busca/filtro atual não inclui o serviço.
+function renderSenatranDestaque(svcsVisiveis) {
+  const wrap = document.getElementById('catalog-senatran-destaque');
+  if (!wrap) return;
+  const svc = (svcsVisiveis || []).find(s => s.id === 'consulta-portal-senatran');
+  if (!svc) { wrap.classList.add('hidden'); wrap.innerHTML = ''; return; }
+  wrap.classList.remove('hidden');
+  wrap.innerHTML = `
+    <button type="button" onclick="openCatalogService('consulta-portal-senatran')"
+      class="w-full text-left bg-gradient-to-r from-blue-900 via-blue-700 to-sky-600 text-white rounded-xl p-4 sm:p-5 shadow-lg ring-2 ring-yellow-300 hover:brightness-110 transition-all">
+      <div class="flex items-center gap-4">
+        <div class="w-14 h-14 bg-white/15 rounded-full flex items-center justify-center text-3xl flex-shrink-0">🏛️</div>
+        <div class="flex-1 min-w-0">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-extrabold text-lg">${escapeHtml(svc.name)}</span>
+            <span class="svc-badge bg-yellow-300 text-blue-900 font-black">⭐ SUPER DESTAQUE</span>
+          </div>
+          <p class="text-xs sm:text-sm text-blue-50 mt-1 leading-snug">
+            Digite a placa e veja a página no formato do <strong>Portal SENATRAN</strong>: dados do veículo, indicadores de situação (roubo/furto, RENAJUD, RENAINF, recall…) e ainda o <strong>Código de Segurança do CRV</strong>. Abre em nova aba.
+          </p>
+        </div>
+        <div class="flex flex-col items-end gap-1 flex-shrink-0">
+          <span class="price-tag text-sm">${fmtPrice(svc.price)}</span>
+          <span class="svc-cta bg-yellow-300 text-blue-900">Consultar</span>
+        </div>
+      </div>
+    </button>`;
+}
+
 // Faixa da Assinatura Online, acima da faixa das Consultas Novas. Some quando a
 // busca/filtro atual não inclui o serviço.
 function renderAssinaturaOnlineDestaque(svcsVisiveis) {
@@ -3487,6 +3520,7 @@ function renderCatalog() {
   if (!grid) return;
   const termo = document.getElementById('catalog-search')?.value.trim() || '';
   const svcs  = catalogFiltered();
+  renderSenatranDestaque(svcs);
   renderEspeciaisDestaque(svcs);
   renderAssinaturaOnlineDestaque(svcs);
   renderNovasDestaque(svcs);
