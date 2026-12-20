@@ -417,6 +417,13 @@ const PLACAFACIL_SERVICE_ID = 'codigo-seguranca-crv-v2';
 // de 3 fontes: Base Nacional (portal), Consulta Veicular Nacional (DirectData)
 // e Código de Segurança do CRV (Placa Fácil). Ver senatranConsultar().
 const SENATRAN_SERVICE_ID = 'consulta-portal-senatran';
+// Consulta do Comunicação de Venda v3 (20/12/2026, dono): Placa Fácil, host
+// facilplacaa.com.br, servico "consulta Comunicacao Venda" (custo R$ 0,60). JSON
+// solto { placa, renavam, quantidade, ocorrencias[] } SEM PDF — o PDF é montado
+// aqui. Também é a 1ª fonte do link "Sim" da Consulta do Portal SENATRAN (a v2
+// da despbrasil, R$ 4,50, fica de reserva).
+const COMUNICACAO_VENDA_V3_ID = 'comunicacao-venda-v3';
+const COMUNICACAO_VENDA_V3_SERVICO = 'consulta Comunicacao Venda';
 const PLACAFACIL_SERVICO_CODSEG = 'Código Segurança V1'; // nome do serviço no fornecedor (host novo, 16/11/2026); o id de custo segue 'codigo_seguranca'
 // Custo por consulta para o saldo estimado do admin, POR ENDPOINT (o "servico" do corpo do
 // pedido): a resposta da Placa Fácil NÃO traz "valor_cobrado". Endpoint novo = uma linha
@@ -436,6 +443,7 @@ const PLACAFACIL_CUSTOS = {
   ocorrencias_senatran: 0.60,
   historico_proprietario: 0.70,
   renavam_comunicacao_venda: 0.60,
+  'consulta Comunicacao Venda': 0.60, // dono, 20/12/2026 (comunicacao-venda-v3)
   'Numero do CRV': 0.70, // dono, 16/12/2026 (consulta numero-crv-v3)
   'Bin Placa': 0.09, // dono, 17/11/2026 (host novo, facilplacaa.com.br)
 };
@@ -1858,6 +1866,8 @@ const SERVICES = [
   // respondia 403 "sem_servico" até o fornecedor liberar).
   { id:PLACAFACIL_SERVICE_ID, name:'Consulta Código Segurança CRV v2 (PDF)', group:'CRV', basePrice:7.99, noMarkup:true, inputType:'placa', icon:'🔐' },
   { id:SENATRAN_SERVICE_ID, name:'Consulta do Portal SENATRAN', group:'Consultas Básicas', basePrice:16.99, noMarkup:true, inputType:'placa', icon:'🏛️' },
+  // Consulta do Comunicação de Venda v3 (Placa Fácil, custo R$ 0,60), ao lado da v2 da despbrasil (dono, 20/12/2026).
+  { id:COMUNICACAO_VENDA_V3_ID, name:'Consulta do Comunicação de Venda v3', group:'Consultas Básicas', basePrice:8.99, noMarkup:true, inputType:'placa', icon:'📝' },
   // Renainf Multas (Placa Fácil Pro): SÓ no @consultar do WhatsApp e grátis (dono, 13/11/2026).
   // soWhats = fora do /api/services (painel) e recusado no /api/query; ver RENAINF_SERVICE_ID.
   { id:'renainf-multas-whats', name:'Renainf Multas', group:'Consultas Básicas', basePrice:0, noMarkup:true, inputType:'placa', icon:'🚨', soWhats:true },
@@ -12337,6 +12347,14 @@ async function senatranCodigoSeguranca(placa) {
 // ativa?". Só é chamada quando o indicador é Sim. Placa já consultada volta do
 // cache deles só com o PDF — aqui o PDF é tudo que interessa. null se falhar.
 async function senatranComunicadoPdf(placa) {
+  // 1ª fonte: v3 da Placa Fácil (R$ 0,60, JSON → PDF montado aqui).
+  try {
+    const c = await consultarServicoPlacaFacil(COMUNICACAO_VENDA_V3_SERVICO, placa, 'Consulta do Portal SENATRAN (comunicação de venda)', j => Array.isArray(j.ocorrencias), 'placa', PLACAFACIL_CODSEG_URL);
+    if (c.json) return await buildComunicacaoVendaWhatsPdfBuffer({ name: 'Consulta do Comunicação de Venda v3' }, placa, c.json);
+  } catch (e) {
+    console.error(`[senatran] Comunicação de Venda v3 falhou (placa ${placa}):`, e.message);
+  }
+  // Reserva: v2 da despbrasil (R$ 4,50).
   try {
     const r = await fetch(DESPBRASIL_BASE_URL, {
       method: 'POST',
@@ -14325,12 +14343,15 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
     // ── Consulta do Comunicação de Venda (WhatsApp) — Placa Fácil, R$ 8,99 ───────
     // Ver COMUNICACAO_VENDA_WHATS_ID. O PDF é montado aqui; o robô o manda ao
     // cliente. Só cobra com resposta do fornecedor (inclui "nenhuma comunicação").
-    if (serviceId === COMUNICACAO_VENDA_WHATS_ID) {
+    if (serviceId === COMUNICACAO_VENDA_WHATS_ID || serviceId === COMUNICACAO_VENDA_V3_ID) {
+      const ehV3 = serviceId === COMUNICACAO_VENDA_V3_ID;
       const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
       if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
         return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
 
-      const cons = await consultarServicoPlacaFacil('renavam_comunicacao_venda', placa, service.name, j => Array.isArray(j.ocorrencias));
+      const cons = ehV3
+        ? await consultarServicoPlacaFacil(COMUNICACAO_VENDA_V3_SERVICO, placa, service.name, j => Array.isArray(j.ocorrencias), 'placa', PLACAFACIL_CODSEG_URL)
+        : await consultarServicoPlacaFacil('renavam_comunicacao_venda', placa, service.name, j => Array.isArray(j.ocorrencias));
       if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
       let pdfBuf;
       try {
@@ -14357,7 +14378,7 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
 
       await notifyAdminNewQuery(user, service, price, { placa });
-      const nomeArq = `mcdespachadoria-comunicado-venda-${placa}.pdf`;
+      const nomeArq = `mcdespachadoria-comunicado-venda${ehV3 ? '-v3' : ''}-${placa}.pdf`;
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="${nomeArq}"`);
       return res.send(pdfBuf);
