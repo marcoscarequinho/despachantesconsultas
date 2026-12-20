@@ -12284,9 +12284,8 @@ async function consultarCodigoSegurancaPlacaFacil(placa, nomeServico) {
 //      fonte do próprio SENATRAN: categoria, lotação, PGFN, extrajudicial…;
 //   3) Código de Segurança do CRV (Placa Fácil) — a informação a mais que o
 //      portal oficial não mostra.
-// Não há fonte para Categoria, Lotação, PGFN e processo/restrição extrajudicial:
-// saem como "Indisponível" em vez de um "Não" inventado. A aba Principal
-// Condutor existe no portal, mas não temos o dado — a página diz isso.
+// Dado que nenhuma fonte informou sai como "Indisponível" em vez de um "Não"
+// inventado. A 3ª aba é a CSV (histórico do Código de Segurança do CRV).
 // SENATRAN – Dados & Restrições do portal (POST /consultar-senatran, formato
 // json — substituiu a Base Nacional em 20/12/2026, dono). Traz o que a Base
 // Nacional não tinha: categoria, lotação, PGFN, processo e circulação
@@ -12439,6 +12438,12 @@ function senatranHtml(d, codigo, comunicadoToken) {
   const val = x => (x ? e(x) : '<span class="nd">Indisponível</span>');
   const linha = (rot, valor, extra = '') => `<tr${extra}><th>${e(rot)}</th><td>${valor}</td></tr>`;
   const link = x => (x === 'Sim' ? '<span class="lnk">Sim</span>' : val(x));
+  // Aba CSV (Código de Segurança do CRV): histórico dos CSVs emitidos. A única
+  // fonte é a consulta do código (Placa Fácil), que devolve o CSV atual; sem ele,
+  // o veículo não tem CSV.
+  const csvPainel = codigo
+    ? `<table class="dados"><tr><th>Código de Segurança do CRV</th><th>Emissão do CRV</th></tr><tr><td><b class="cod">${e(codigo)}</b></td><td>${d.dataCrv ? e(d.dataCrv) : '<span class="nd">Indisponível</span>'}</td></tr></table>`
+    : '<div class="vazio">Veículo não possui CSV</div>';
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const veiculo = [
     linha('Placa Atual:', val(d.placa)),
@@ -12515,10 +12520,10 @@ input.t{position:absolute;opacity:0;pointer-events:none}
 <tr><th>CPF/CNPJ</th><td>${val(d.documento)}</td></tr>
 </table>
 <input class="t" type="radio" name="aba" id="t1" checked><input class="t" type="radio" name="aba" id="t2"><input class="t" type="radio" name="aba" id="t3">
-<div class="tabs"><label for="t1">Dados do Veículo</label><label for="t2">Indicadores de Situação do Veículo</label><label for="t3">Principal Condutor</label></div>
+<div class="tabs"><label for="t1">Dados do Veículo</label><label for="t2">Indicadores de Situação do Veículo</label><label for="t3">CSV</label></div>
 <div class="painel" id="p1"><table class="dados">${veiculo}</table></div>
 <div class="painel" id="p2"><table class="dados">${indicadores}</table></div>
-<div class="painel" id="p3"><div class="vazio">Informação não disponível nesta consulta.</div></div>
+<div class="painel" id="p3">${csvPainel}</div>
 <div class="rodape">Consulta realizada em ${e(agora)} por MC Despachadoria Consultas. Esta página reproduz o layout do Portal de Serviços SENATRAN, mas <b>não é o portal oficial</b>: os dados vêm de bases consultadas pela plataforma. “Indisponível” indica dado que nenhuma das fontes informou. O “Código de Segurança do CRV” é um complemento da plataforma.</div>
 </div></body></html>`;
 }
