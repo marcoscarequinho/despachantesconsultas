@@ -12438,12 +12438,12 @@ function senatranHtml(d, codigo, comunicadoToken) {
   const val = x => (x ? e(x) : '<span class="nd">Indisponível</span>');
   const linha = (rot, valor, extra = '') => `<tr${extra}><th>${e(rot)}</th><td>${valor}</td></tr>`;
   const link = x => (x === 'Sim' ? '<span class="lnk">Sim</span>' : val(x));
-  // Aba CSV (Código de Segurança do CRV): histórico dos CSVs emitidos. A única
-  // fonte é a consulta do código (Placa Fácil), que devolve o CSV atual; sem ele,
-  // o veículo não tem CSV.
-  const csvPainel = codigo
-    ? `<table class="dados"><tr><th>Código de Segurança do CRV</th><th>Emissão do CRV</th></tr><tr><td><b class="cod">${e(codigo)}</b></td><td>${d.dataCrv ? e(d.dataCrv) : '<span class="nd">Indisponível</span>'}</td></tr></table>`
-    : '<div class="vazio">Veículo não possui CSV</div>';
+  // Aba CSV (Certificado de Segurança Veicular — "CSVs emitidos" do portal): a
+  // fonte é o dc-csv da Datacube, fora do ar desde 20/12/2026 (HTTP 500, código
+  // 1437; o suporte deles confirmou que é temporário). Enquanto isso a aba só
+  // avisa. Quando voltar, ligar aqui o histórico (a resposta de sucesso ainda não
+  // foi vista). O Código de Segurança do CRV é outra coisa e fica na aba de dados.
+  const csvPainel = '<div class="vazio">CSV indisponível temporariamente</div>';
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const veiculo = [
     linha('Placa Atual:', val(d.placa)),
