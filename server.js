@@ -12390,6 +12390,7 @@ function senatranMontarDados(placa, dd, base) {
     renainf: simNao(ind.renainf, b['MULTA RENAINF']),
     recall: simNao(ind.recall, ''),
     // Placa Mercosul: AAA0A00 (a letra na 5ª posição); a antiga é AAA0000.
+    dataCrv: (/^(\d{2}\/\d{2}\/\d{4})/.exec(pick(v.dataEmissaoCrv, b['DATA DO CRV'])) || [])[1] || '',
     novoPadrao: /^[A-Z]{3}\d[A-Z]\d{2}$/.test(placa) ? 'Sim' : 'Não',
   };
 }
@@ -12418,7 +12419,7 @@ function senatranHtml(d, codigo) {
     linha('Capacidade de Carga:', val(d.carga)),
     linha('Potência:', val(d.potencia)),
     linha('Cilindradas:', val(d.cilindradas)),
-    linha('Código de Segurança do CRV:', codigo ? `<b class="cod">${e(codigo)}</b>` : '<span class="nd">Não localizado</span>', ' class="extra"'),
+    linha('Código de Segurança do CRV:', (codigo ? `<b class="cod">${e(codigo)}</b>` : '<span class="nd">Não localizado</span>') + `<span class="crv">Emissão do CRV: <b>${d.dataCrv ? e(d.dataCrv) : 'Indisponível'}</b></span>`, ' class="extra"'),
   ].join('');
   const indicadores = [
     ...d.restricoes.map((r, i) => linha(`Restrição-${i + 1}:`, e(r))),
@@ -12460,7 +12461,7 @@ input.t{position:absolute;opacity:0;pointer-events:none}
 .dados td{color:#333;word-break:break-word}
 .lnk{color:#1351b4;text-decoration:underline}
 .nd{color:#888}
-.extra th,.extra td{background:#fff8e1}.cod{font-size:15px;letter-spacing:1px}
+.extra th,.extra td{background:#fff8e1}.cod{font-size:15px;letter-spacing:1px}.crv{margin-left:14px;white-space:nowrap;font-size:12.5px;color:#444}@media(max-width:600px){.crv{display:block;margin:4px 0 0}}
 .vazio{padding:18px 10px;max-width:540px;color:#555;border-bottom:1px solid #b9b9b9}
 .rodape{margin-top:40px;padding-top:14px;border-top:1px solid #e0e0e0;font-size:11.5px;color:#777;line-height:1.5}
 @media(max-width:600px){.pg{padding:20px 12px}h1{margin-bottom:28px}.aviso{margin-left:0;margin-bottom:28px}.tabs label{padding:12px 10px;font-size:13px}.dados th{width:42%}}
