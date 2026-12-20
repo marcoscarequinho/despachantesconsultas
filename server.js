@@ -412,7 +412,7 @@ const PLACAFACIL_BASE_URL   = 'https://placa-fcil-pro.base44.app/functions/apiCo
 const PLACAFACIL_CODSEG_URL = 'https://facilplacaa.com.br/functions/apiConsulta'; // só o Código de Segurança CRV da plataforma (host novo, 16/11/2026)
 const PLACAFACIL_KEY        = process.env.PLACAFACIL_KEY || '';
 const PLACAFACIL_SERVICE_ID = 'codigo-seguranca-crv-v2';
-// Consulta do Portal SENATRAN (20/12/2026, dono): R$ 14,99 fixo, resposta em
+// Consulta do Portal SENATRAN (20/12/2026, dono): R$ 16,99 fixo (14,99 no lançamento), resposta em
 // PÁGINA HTML (nova aba) no formato do "Consultar Veículo" do portal, montada
 // de 3 fontes: Base Nacional (portal), Consulta Veicular Nacional (DirectData)
 // e Código de Segurança do CRV (Placa Fácil). Ver senatranConsultar().
@@ -1857,7 +1857,7 @@ const SERVICES = [
   // Entrou no catálogo no mesmo dia, depois da primeira resposta real (a conta
   // respondia 403 "sem_servico" até o fornecedor liberar).
   { id:PLACAFACIL_SERVICE_ID, name:'Consulta Código Segurança CRV v2 (PDF)', group:'CRV', basePrice:7.99, noMarkup:true, inputType:'placa', icon:'🔐' },
-  { id:SENATRAN_SERVICE_ID, name:'Consulta do Portal SENATRAN', group:'Consultas Básicas', basePrice:14.99, noMarkup:true, inputType:'placa', icon:'🏛️' },
+  { id:SENATRAN_SERVICE_ID, name:'Consulta do Portal SENATRAN', group:'Consultas Básicas', basePrice:16.99, noMarkup:true, inputType:'placa', icon:'🏛️' },
   // Renainf Multas (Placa Fácil Pro): SÓ no @consultar do WhatsApp e grátis (dono, 13/11/2026).
   // soWhats = fora do /api/services (painel) e recusado no /api/query; ver RENAINF_SERVICE_ID.
   { id:'renainf-multas-whats', name:'Renainf Multas', group:'Consultas Básicas', basePrice:0, noMarkup:true, inputType:'placa', icon:'🚨', soWhats:true },
@@ -12332,6 +12332,32 @@ async function senatranCodigoSeguranca(placa) {
   }
 }
 
+// "Consulta do Comunicação de Venda v2" (comunicado_venda da despbrasil, R$ 4,50
+// de custo): o PDF dela é o destino do "Sim" de "Existe comunicação de venda
+// ativa?". Só é chamada quando o indicador é Sim. Placa já consultada volta do
+// cache deles só com o PDF — aqui o PDF é tudo que interessa. null se falhar.
+async function senatranComunicadoPdf(placa) {
+  try {
+    const r = await fetch(DESPBRASIL_BASE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', chaveAcesso: DESPBRASIL_KEY },
+      body: JSON.stringify({ servico: 'comunicado_venda', placa }),
+      signal: AbortSignal.timeout(90000),
+    });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j?.sucesso) throw new Error(`HTTP ${r.status} — ${JSON.stringify(j?.erro || j?.mensagem || j).slice(0, 200)}`);
+    let buf = j.pdf_base64 ? Buffer.from(j.pdf_base64, 'base64') : null;
+    if ((!buf || buf.slice(0, 4).toString('latin1') !== '%PDF') && typeof j.arquivo_url === 'string' && /^https:\/\//i.test(j.arquivo_url)) {
+      const p = await fetch(j.arquivo_url, { signal: AbortSignal.timeout(30000) });
+      if (p.ok) buf = Buffer.from(await p.arrayBuffer());
+    }
+    return buf && buf.slice(0, 4).toString('latin1') === '%PDF' ? buf : null;
+  } catch (e) {
+    console.error(`[senatran] Comunicação de Venda v2 falhou (placa ${placa}):`, e.message);
+    return null;
+  }
+}
+
 function senatranFmtDoc(d) {
   const n = String(d || '').replace(/\D/g, '');
   if (n.length === 11) return n.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, '$1.$2.$3-$4');
@@ -12395,7 +12421,7 @@ function senatranMontarDados(placa, dd, base) {
   };
 }
 
-function senatranHtml(d, codigo) {
+function senatranHtml(d, codigo, comunicadoToken) {
   const e = escapeHtmlServer;
   const val = x => (x ? e(x) : '<span class="nd">Indisponível</span>');
   const linha = (rot, valor, extra = '') => `<tr${extra}><th>${e(rot)}</th><td>${valor}</td></tr>`;
@@ -12424,7 +12450,7 @@ function senatranHtml(d, codigo) {
   const indicadores = [
     ...d.restricoes.map((r, i) => linha(`Restrição-${i + 1}:`, e(r))),
     linha('Existe ocorrência de roubo/furto ativa:', val(d.roubo)),
-    linha('Existe comunicação de venda ativa?', val(d.comunicacao)),
+    linha('Existe comunicação de venda ativa?', comunicadoToken && d.comunicacao === 'Sim' ? `<a class="lnk" href="/api/pdf/${e(comunicadoToken)}" target="_blank" rel="noopener">Sim</a>` : val(d.comunicacao)),
     linha('Existe restrição judicial RENAJUD?', link(d.renajud)),
     linha('Existe multa RENAINF?', link(d.renainf)),
     linha('Existe recall?', val(d.recall)),
@@ -12495,7 +12521,14 @@ async function senatranConsultar(placa) {
   const dados = senatranMontarDados(placa, dd, base);
   if (!dados.renavam && !dados.nome)
     return { status: 422, erro: 'Placa sem dados nas bases consultadas. Nada foi cobrado.' };
-  return { html: senatranHtml(dados, codigo), temCodigo: !!codigo, fontes: { dd: !!dd, base: !!base } };
+  // Comunicação de venda ativa: o "Sim" vira link para o PDF da Consulta do
+  // Comunicação de Venda v2 (guardado no pdf_cache pelo chamador, com este token).
+  let comunicadoPdf = null, comunicadoToken = null;
+  if (dados.comunicacao === 'Sim') {
+    comunicadoPdf = await senatranComunicadoPdf(placa);
+    if (comunicadoPdf) comunicadoToken = crypto.randomBytes(32).toString('hex');
+  }
+  return { html: senatranHtml(dados, codigo, comunicadoToken), temCodigo: !!codigo, fontes: { dd: !!dd, base: !!base }, comunicadoPdf, comunicadoToken };
 }
 
 // ── Numero ATPVe v2 (host novo da Placa Fácil, servico "Número ATPVe") ───────
@@ -13914,6 +13947,12 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
         `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
         [qRow.rows[0].id, userId, token, Buffer.from(cons.html, 'utf8').toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
       ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
+      if (cons.comunicadoPdf) {
+        await pool.query(
+          `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
+          [qRow.rows[0].id, userId, cons.comunicadoToken, cons.comunicadoPdf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+        ).catch(e => console.error('Erro ao salvar pdf_cache (comunicação de venda):', e.message));
+      }
 
       await notifyAdminNewQuery(user, service, price, { placa });
       return res.json({ success: true, result: { status: 'Relatório gerado com sucesso' }, charged: price, html_token: token });
