@@ -12280,41 +12280,33 @@ async function consultarCodigoSegurancaPlacaFacil(placa, nomeServico) {
 // Página HTML no formato do "Consultar Veículo" do Portal de Serviços SENATRAN
 // (abas Dados do Veículo / Indicadores / Principal Condutor), montada de:
 //   1) Consulta Veicular Nacional da DirectData — JSON, a fonte principal;
-//   2) Base Nacional do portal — PDF "RÓTULO:" + valor na linha seguinte, que
-//      completa/serve de reserva (restrições, indicadores);
+//   2) SENATRAN – Dados & Restrições do portal (/consultar-senatran, JSON) — a
+//      fonte do próprio SENATRAN: categoria, lotação, PGFN, extrajudicial…;
 //   3) Código de Segurança do CRV (Placa Fácil) — a informação a mais que o
 //      portal oficial não mostra.
 // Não há fonte para Categoria, Lotação, PGFN e processo/restrição extrajudicial:
 // saem como "Indisponível" em vez de um "Não" inventado. A aba Principal
 // Condutor existe no portal, mas não temos o dado — a página diz isso.
-function senatranLerPares(texto) {
-  const L = String(texto || '').normalize('NFC').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  const m = {};
-  for (let i = 0; i < L.length - 1; i++) {
-    if (/:$/.test(L[i]) && !/:$/.test(L[i + 1])) {
-      const k = L[i].slice(0, -1).trim().toUpperCase();
-      if (!(k in m)) m[k] = L[i + 1];
-    }
-  }
-  return m;
-}
-
-async function senatranBaseNacional(placa) {
+// SENATRAN – Dados & Restrições do portal (POST /consultar-senatran, formato
+// json — substituiu a Base Nacional em 20/12/2026, dono). Traz o que a Base
+// Nacional não tinha: categoria, lotação, PGFN, processo e circulação
+// extrajudicial, ostenta PIV. Devolve o objeto "consulta" { consulta,
+// restricoes, proprietario, ... } ou null; a placa da resposta tem que bater.
+async function senatranPortal(placa) {
   try {
-    const r = await fetch(`${PORTAL_BASE_URL}/base-nacional`, {
+    const r = await fetch(`${PORTAL_BASE_URL}/consultar-senatran`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', chaveAcesso: PORTAL_DESP_KEY },
-      body: JSON.stringify({ placa }),
-      signal: AbortSignal.timeout(60000),
+      body: JSON.stringify({ placa, formato: 'json' }),
+      signal: AbortSignal.timeout(90000),
     });
-    const buf = Buffer.from(await r.arrayBuffer());
-    if (!r.ok || buf.slice(0, 4).toString('latin1') !== '%PDF') return null;
-    const { text } = await pdfParseTolerante(buf);
-    // A placa tem que estar no relatório: não se entrega dado de outro veículo.
-    if (!String(text || '').replace(/[\s-]/g, '').toUpperCase().includes(placa)) return null;
-    return senatranLerPares(text);
+    const j = await r.json().catch(() => null);
+    const c = j?.consulta;
+    if (!r.ok || !j?.sucesso || !c?.consulta) return null;
+    if (String(c.consulta.placa || '').replace(/[\s-]/g, '').toUpperCase() !== placa) return null;
+    return c;
   } catch (e) {
-    console.error(`[senatran] Base Nacional falhou (placa ${placa}):`, e.message);
+    console.error(`[senatran] SENATRAN do portal falhou (placa ${placa}):`, e.message);
     return null;
   }
 }
@@ -12383,59 +12375,62 @@ function senatranFmtDoc(d) {
   return String(d || '').trim();
 }
 
-// Junta as fontes num objeto só (dd = retorno da DirectData, base = pares do PDF).
-function senatranMontarDados(placa, dd, base) {
+// Junta as fontes num objeto só: sen = retorno do /consultar-senatran do portal
+// (a fonte do próprio SENATRAN, vem primeiro) e dd = Consulta Veicular Nacional
+// da DirectData (completa o que faltar e é a reserva se o portal estiver fora).
+function senatranMontarDados(placa, dd, sen) {
   const v = dd?.veiculo || {};
-  const b = base || {};
-  const vazio = x => x === null || x === undefined || String(x).trim() === '' || /^(null|undefined|nada consta)$/i.test(String(x).trim());
-  const pick = (...c) => { for (const x of c) if (!vazio(x)) return String(x).trim(); return ''; };
-  const simNao = (bool, txt) => {
-    if (typeof bool === 'boolean') return bool ? 'Sim' : 'Não';
-    const t = String(txt || '').trim().toUpperCase();
-    if (/^(SIM|S)$/.test(t)) return 'Sim';
-    if (/^(NÃO|NAO|N)$/.test(t)) return 'Não';
-    return '';
-  };
+  const s = sen?.consulta || {};
+  const r = sen?.restricoes || {};
+  const p = sen?.proprietario || {};
   const ind = v.indicadores || {};
-  const renavam = pick(v.renavam, b['RENAVAM']).replace(/\D/g, '');
-  const restr = Array.isArray(v.restricoes) && v.restricoes.length
-    ? v.restricoes.map(String)
-    : [1, 2, 3, 4].map(i => b[`RESTRIÇÃO ${i}`]).filter(x => !vazio(x));
+  const vazio = x => x === null || x === undefined || String(x).trim() === '' || /^(null|undefined|nada consta|—)$/i.test(String(x).trim());
+  const pick = (...c) => { for (const x of c) if (!vazio(x)) return String(x).trim(); return ''; };
+  // Indicador: o do portal (booleano) primeiro, o da DirectData depois.
+  const sn = (...c) => { for (const x of c) if (typeof x === 'boolean') return x ? 'Sim' : 'Não'; return ''; };
+  const renavam = pick(s.renavam, v.renavam).replace(/\D/g, '');
+  const restrPortal = [1, 2, 3, 4].map(i => r[`restricao${i}`]).filter(x => !vazio(x));
+  const restr = restrPortal.length ? restrPortal
+    : (Array.isArray(v.restricoes) ? v.restricoes.map(String) : []);
   // RENAINF e RENAJUD vêm misturados na lista da DirectData, mas no portal são
   // os indicadores próprios (aba ao lado); as Restrições 1–4 são as outras.
   const restr4 = restr.filter(t => !/^\s*(RENAINF|RENAJUD)\s*$/i.test(String(t)));
   const restricoes = [0, 1, 2, 3].map(i => {
     const t = String(restr4[i] || '').trim();
-    return !t || /SEM RESTRI/i.test(t) ? 'Não há' : t;
+    return !t || /SEM RESTRI|NADA CONSTA/i.test(t) ? 'Não há' : t;
   });
-  const marcaModelo = !vazio(v.marca) && !vazio(v.modelo) ? `${String(v.marca).trim()}/${String(v.modelo).trim()}` : pick(b['MODELO']);
+  const marcaModelo = pick(s.marcaModelo, !vazio(v.marca) && !vazio(v.modelo) ? `${String(v.marca).trim()}/${String(v.modelo).trim()}` : '');
   return {
     placa,
     renavam: renavam ? renavam.padStart(11, '0') : '',
-    documento: senatranFmtDoc(pick(dd?.documento, b['DOCUMENTO'])),
-    nome: pick(dd?.proprietario, b['NOME']).toUpperCase(),
-    tipo: pick(v.tipo).toUpperCase(),
-    especie: pick(v.especie).toUpperCase(),
-    carroceria: pick(v.tipoCarroceria).toUpperCase(),
-    categoria: pick(v.categoria).toUpperCase(),
-    combustivel: pick(v.combustivel, b['COMBUSTÍVEL']).toUpperCase(),
+    documento: senatranFmtDoc(pick(p.documento, dd?.documento)),
+    nome: pick(p.nome, dd?.proprietario).toUpperCase(),
+    tipo: pick(s.tipoVeiculo, v.tipo).toUpperCase(),
+    especie: pick(s.especie, v.especie).toUpperCase(),
+    carroceria: pick(s.tipoCarroceria, v.tipoCarroceria).toUpperCase(),
+    categoria: pick(s.categoria, v.categoria).toUpperCase(),
+    combustivel: pick(s.combustivel, v.combustivel).toUpperCase(),
     marcaModelo: marcaModelo.toUpperCase(),
-    anoFab: pick(v.anoFabricacao, b['ANO FABRICAÇÃO']),
-    anoMod: pick(v.anoModelo, b['ANO MODELO']),
-    cor: pick(v.cor, b['COR']).toUpperCase(),
-    lotacao: pick(v.capacidadedePassageiros),
-    carga: pick(v.capacidadeMaximaCarga, v.capacidaDeCarga),
-    potencia: pick(v.potencia),
-    cilindradas: pick(v.cilindrada),
+    anoFab: pick(s.anoFabricacao, v.anoFabricacao),
+    anoMod: pick(s.anoModelo, v.anoModelo),
+    cor: pick(s.cor, v.cor).toUpperCase(),
+    lotacao: pick(s.lotacao, v.capacidadedePassageiros),
+    carga: pick(s.cmc, v.capacidadeMaximaCarga, v.capacidaDeCarga),
+    potencia: pick(s.potencia, v.potencia),
+    cilindradas: pick(s.cilindradas, v.cilindrada),
     restricoes,
-    roubo: simNao(ind.rouboFurto, b['ROUBO/FURTO']),
-    comunicacao: simNao(ind.comunicadoVenda, b['COMUNICAÇÃO VENDA']),
-    renajud: simNao(ind.renajud, b['RESTRIÇÃO RENAJUD']),
-    renainf: simNao(ind.renainf, b['MULTA RENAINF']),
-    recall: simNao(ind.recall, ''),
-    // Placa Mercosul: AAA0A00 (a letra na 5ª posição); a antiga é AAA0000.
-    dataCrv: (/^(\d{2}\/\d{2}\/\d{4})/.exec(pick(v.dataEmissaoCrv, b['DATA DO CRV'])) || [])[1] || '',
-    novoPadrao: /^[A-Z]{3}\d[A-Z]\d{2}$/.test(placa) ? 'Sim' : 'Não',
+    roubo: sn(r.indicadorRouboFurto, ind.rouboFurto),
+    comunicacao: sn(r.indicadorComunicacaoVenda, ind.comunicadoVenda),
+    renajud: sn(r.indicadorRestricaoRenajud, ind.renajud),
+    renainf: sn(r.indicadorMultaRenainf, ind.renainf),
+    recall: sn(r.indicadorRecallMontadora, ind.recall),
+    pgfn: sn(r.indicadorRestricaoPgfn),
+    extrajudicial: sn(r.indicadorProcessoExtrajud),
+    circExtrajudicial: sn(r.indicadorCirculacaoExtrajud),
+    dataCrv: (/^(\d{2}\/\d{2}\/\d{4})/.exec(pick(s.dataEmissaoCrv, v.dataEmissaoCrv)) || [])[1] || '',
+    // Ostenta placa novo padrão: o indicador do portal (PIV); sem ele, pelo formato
+    // (Mercosul AAA0A00 x antiga AAA0000).
+    novoPadrao: sn(r.indicadorOstentaPIV) || (/^[A-Z]{3}\d[A-Z]\d{2}$/.test(placa) ? 'Sim' : 'Não'),
   };
 }
 
@@ -12473,9 +12468,9 @@ function senatranHtml(d, codigo, comunicadoToken) {
     linha('Existe multa RENAINF?', link(d.renainf)),
     linha('Existe recall?', val(d.recall)),
     linha('Ostenta placa novo padrão?', val(d.novoPadrao)),
-    linha('Existe restrição PGFN?', val('')),
-    linha('Existe processo extrajudicial?', val('')),
-    linha('Existe restrição de circulação extrajudicial?', val('')),
+    linha('Existe restrição PGFN?', val(d.pgfn)),
+    linha('Existe processo extrajudicial?', val(d.extrajudicial)),
+    linha('Existe restrição de circulação extrajudicial?', val(d.circExtrajudicial)),
   ].join('');
   return `<!DOCTYPE html>
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -12531,12 +12526,12 @@ input.t{position:absolute;opacity:0;pointer-events:none}
 // Roda as 3 fontes em paralelo. Devolve { html, placa } ou { erro, status } —
 // nada aqui cobra. Sem dado de veículo em NENHUMA das duas bases, não há consulta.
 async function senatranConsultar(placa) {
-  const [dd, base, codigo] = await Promise.all([
-    senatranVeicularNacional(placa), senatranBaseNacional(placa), senatranCodigoSeguranca(placa),
+  const [dd, sen, codigo] = await Promise.all([
+    senatranVeicularNacional(placa), senatranPortal(placa), senatranCodigoSeguranca(placa),
   ]);
-  if (!dd && !base)
+  if (!dd && !sen)
     return { status: 422, erro: 'Não foi possível obter os dados dessa placa nas bases consultadas. Nada foi cobrado.' };
-  const dados = senatranMontarDados(placa, dd, base);
+  const dados = senatranMontarDados(placa, dd, sen);
   if (!dados.renavam && !dados.nome)
     return { status: 422, erro: 'Placa sem dados nas bases consultadas. Nada foi cobrado.' };
   // Comunicação de venda ativa: o "Sim" vira link para o PDF da Consulta do
@@ -12546,7 +12541,7 @@ async function senatranConsultar(placa) {
     comunicadoPdf = await senatranComunicadoPdf(placa);
     if (comunicadoPdf) comunicadoToken = crypto.randomBytes(32).toString('hex');
   }
-  return { html: senatranHtml(dados, codigo, comunicadoToken), temCodigo: !!codigo, fontes: { dd: !!dd, base: !!base }, comunicadoPdf, comunicadoToken };
+  return { html: senatranHtml(dados, codigo, comunicadoToken), temCodigo: !!codigo, fontes: { dd: !!dd, sen: !!sen }, comunicadoPdf, comunicadoToken };
 }
 
 // ── Numero ATPVe v2 (host novo da Placa Fácil, servico "Número ATPVe") ───────
