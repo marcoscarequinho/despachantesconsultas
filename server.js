@@ -12461,15 +12461,20 @@ function senatranMontarDados(placa, dd, sen) {
   const sn = (...c) => { for (const x of c) if (typeof x === 'boolean') return x ? 'Sim' : 'Não'; return ''; };
   const renavam = pick(s.renavam, v.renavam).replace(/\D/g, '');
   const restrPortal = [1, 2, 3, 4].map(i => r[`restricao${i}`]).filter(x => !vazio(x));
-  const restr = restrPortal.length ? restrPortal
-    : (Array.isArray(v.restricoes) ? v.restricoes.map(String) : []);
+  // As duas listas somadas: o portal (às vezes do cache deles) pode não trazer o
+  // que a DirectData já mostra — na OYS0225 (21/12/2026) só ela tinha a
+  // INTENCAO VENDA e o relatório saía sem. O mesmo gravame vem escrito diferente
+  // nas duas ("Alienação fiduciária" x "ALIENACAO FIDUCIARIA FILE VEICULOS").
+  const chave = t => String(t).normalize('NFD').replace(/[^A-Za-z ]/g, '').toUpperCase().trim().split(/\s+/).slice(0, 2).join(' ');
+  const semNada = t => /SEM RESTRI|NADA CONSTA/i.test(String(t));
+  const restr = restrPortal.filter(t => !semNada(t));
+  for (const t of Array.isArray(v.restricoes) ? v.restricoes : [])
+    if (!semNada(t) && !restr.some(x => chave(x) === chave(t)))
+      restr.push(chave(t) === 'INTENCAO VENDA' ? 'Intenção de venda' : String(t));
   // RENAINF e RENAJUD vêm misturados na lista da DirectData, mas no portal são
   // os indicadores próprios (aba ao lado); as Restrições 1–4 são as outras.
   const restr4 = restr.filter(t => !/^\s*(RENAINF|RENAJUD)\s*$/i.test(String(t)));
-  const restricoes = [0, 1, 2, 3].map(i => {
-    const t = String(restr4[i] || '').trim();
-    return !t || /SEM RESTRI|NADA CONSTA/i.test(t) ? 'Não há' : t;
-  });
+  const restricoes = Array.from({ length: Math.max(4, restr4.length) }, (_, i) => String(restr4[i] || '').trim() || 'Não há');
   const marcaModelo = pick(s.marcaModelo, !vazio(v.marca) && !vazio(v.modelo) ? `${String(v.marca).trim()}/${String(v.modelo).trim()}` : '');
   return {
     placa,
