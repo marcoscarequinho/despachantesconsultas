@@ -12466,7 +12466,51 @@ function senatranMontarDados(placa, dd, sen) {
   };
 }
 
-function senatranHtml(d, codigo, comunicadoToken) {
+// Endereços do proprietário (dono, 21/12/2026): a mesma Localização CPF V3 do
+// catálogo (Datacube). Só CPF; CNPJ o endpoint não atende. Falha não barra o
+// relatório: devolve null e a aba avisa. Telefones e e-mails ficam de fora — o
+// relatório abre sem login e o pedido foi só o endereço.
+async function senatranEnderecos(documento) {
+  const cpf = String(documento || '').replace(/\D/g, '');
+  if (cpf.length !== 11) return null;
+  try {
+    const r = await fetch(`${DATACUBE_API_URL}/pessoas/localizacao_v3`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ auth_token: DATACUBE_TOKEN, cpf }).toString(),
+      signal: AbortSignal.timeout(20000),
+    });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j?.status) throw new Error(`HTTP ${r.status} — ${String(j?.message || '').slice(0, 200)}`);
+    const res = Array.isArray(j.result) ? j.result[0] : j.result;
+    const lista = res?.historicos?.enderecos ?? res?.enderecos;
+    const txt = v => String(v ?? '').replace(/\s+/g, ' ').trim();
+    return (Array.isArray(lista) ? lista : []).slice(0, 5).map(x => {
+      const numero = txt(x.numero), complemento = txt(x.complemento);
+      let logradouro = txt(x.logradouro);
+      // O logradouro costuma repetir o número e o complemento no fim.
+      const i = numero ? logradouro.lastIndexOf(` ${numero}`) : -1;
+      if (i > 0) {
+        const resto = logradouro.slice(i + numero.length + 1).trim();
+        // "APT 101" no logradouro x "AP 101" no complemento: basta o mesmo número.
+        const dig = t => t.replace(/\D/g, '');
+        if (!resto || resto.toUpperCase() === complemento.toUpperCase() || (dig(resto) && dig(resto) === dig(complemento)))
+          logradouro = logradouro.slice(0, i);
+      }
+      return {
+        rua: [logradouro, numero, complemento].filter(Boolean).join(', '),
+        bairro: txt(x.bairro),
+        cidade: [txt(x.cidade), txt(x.estado)].filter(Boolean).join(' / '),
+        cep: txt(x.cep),
+      };
+    }).filter(e => e.rua || e.cep);
+  } catch (e) {
+    console.error('[senatran] Localização CPF V3 falhou:', e.message);
+    return null;
+  }
+}
+
+function senatranHtml(d, codigo, comunicadoToken, enderecos) {
   const e = escapeHtmlServer;
   const val = x => (x ? e(x) : '<span class="nd">Indisponível</span>');
   const linha = (rot, valor, extra = '') => `<tr${extra}><th>${e(rot)}</th><td>${valor}</td></tr>`;
@@ -12476,7 +12520,16 @@ function senatranHtml(d, codigo, comunicadoToken) {
   // 1437; o suporte deles confirmou que é temporário). Enquanto isso a aba só
   // avisa. Quando voltar, ligar aqui o histórico (a resposta de sucesso ainda não
   // foi vista). O Código de Segurança do CRV é outra coisa e fica na aba de dados.
-  const csvPainel = '<div class="vazio">CSV indisponível temporariamente</div>';
+  const semEndereco = String(d.documento || '').replace(/\D/g, '').length === 14
+    ? 'Endereço disponível apenas para proprietário pessoa física (CPF).'
+    : !enderecos ? 'Endereço indisponível no momento.' : 'Nenhum endereço localizado.';
+  const enderecoPainel = enderecos?.length
+    ? enderecos.map((x, i) => `<h3>Endereço ${i + 1}</h3><table class="dados">${[
+        linha('Logradouro:', val(x.rua)), linha('Bairro:', val(x.bairro)),
+        linha('Cidade/UF:', val(x.cidade)), linha('CEP:', val(x.cep)),
+      ].join('')}</table>`).join('')
+    : `<div class="vazio">${semEndereco}</div>`;
+  const csvPainel = `<div class="vazio">CSV indisponível temporariamente</div><h2 class="end">Endereço do Proprietário</h2>${enderecoPainel}`;
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const veiculo = [
     linha('Placa Atual:', val(d.placa)),
@@ -12540,6 +12593,7 @@ input.t{position:absolute;opacity:0;pointer-events:none}
 .nd{color:#888}
 .extra th,.extra td{background:#fff8e1}.cod{font-size:15px;letter-spacing:1px}.crv{margin-left:14px;white-space:nowrap;font-size:12.5px;color:#444}@media(max-width:600px){.crv{display:block;margin:4px 0 0}}
 .vazio{padding:18px 10px;max-width:540px;color:#555;border-bottom:1px solid #b9b9b9}
+.end{margin-top:24px}h3{font-size:14px;color:#0c326f;margin:16px 0 0}
 .rodape{margin-top:40px;padding-top:14px;border-top:1px solid #e0e0e0;font-size:11.5px;color:#777;line-height:1.5}
 @media(max-width:600px){.pg{padding:20px 12px}h1{margin-bottom:28px}.aviso{margin-left:0;margin-bottom:28px}.tabs label{padding:12px 10px;font-size:13px}.dados th{width:42%}}
 @media print{.tabs{display:none}.painel{display:block!important;margin-bottom:18px}}
@@ -12553,7 +12607,7 @@ input.t{position:absolute;opacity:0;pointer-events:none}
 <tr><th>CPF/CNPJ</th><td>${val(d.documento)}</td></tr>
 </table>
 <input class="t" type="radio" name="aba" id="t1" checked><input class="t" type="radio" name="aba" id="t2"><input class="t" type="radio" name="aba" id="t3">
-<div class="tabs"><label for="t1">Dados do Veículo</label><label for="t2">Indicadores de Situação do Veículo</label><label for="t3">CSV</label></div>
+<div class="tabs"><label for="t1">Dados do Veículo</label><label for="t2">Indicadores de Situação do Veículo</label><label for="t3">CSV E ENDEREÇO</label></div>
 <div class="painel" id="p1"><table class="dados">${veiculo}</table></div>
 <div class="painel" id="p2"><table class="dados">${indicadores}</table></div>
 <div class="painel" id="p3">${csvPainel}</div>
@@ -12579,7 +12633,8 @@ async function senatranConsultar(placa) {
     comunicadoPdf = await senatranComunicadoPdf(placa);
     if (comunicadoPdf) comunicadoToken = crypto.randomBytes(32).toString('hex');
   }
-  return { html: senatranHtml(dados, codigo, comunicadoToken), temCodigo: !!codigo, fontes: { dd: !!dd, sen: !!sen }, comunicadoPdf, comunicadoToken };
+  const enderecos = await senatranEnderecos(dados.documento);
+  return { html: senatranHtml(dados, codigo, comunicadoToken, enderecos), temEndereco: !!enderecos?.length, temCodigo: !!codigo, fontes: { dd: !!dd, sen: !!sen }, comunicadoPdf, comunicadoToken };
 }
 
 // ── Numero ATPVe v2 (host novo da Placa Fácil, servico "Número ATPVe") ───────
