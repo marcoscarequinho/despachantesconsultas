@@ -5463,6 +5463,29 @@ app.get('/api/queries/:id/result', requireAuth, async (req, res) => {
 
 
 // ── GET /api/pdf/:token ───────────────────────────────────────────────────────
+// Sem login só o PDF de Comunicação de Venda que abre no "Sim" do relatório do
+// Portal SENATRAN (dono, 21/12/2026: o relatório vai para o cliente do
+// despachante). Qualquer outro PDF segue para a rota de baixo, com login.
+app.get('/api/pdf/:token', async (req, res, next) => {
+  try {
+    const r = await pool.query(
+      `SELECT c.pdf_data FROM pdf_cache c JOIN queries q ON q.id = c.query_id
+        WHERE c.token=$1 AND c.expires_at > NOW() AND q.service_id=$2`,
+      [req.params.token, SENATRAN_SERVICE_ID]
+    );
+    const buf = r.rows.length ? Buffer.from(r.rows[0].pdf_data, 'base64') : null;
+    if (!buf || buf.subarray(0, 4).toString('latin1') !== '%PDF') return next();
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="comunicacao-de-venda.pdf"');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    noCache(res);
+    return res.send(buf);
+  } catch {
+    return next();
+  }
+});
+
 app.get('/api/pdf/:token', requireAuth, async (req, res) => {
   try {
     const r = await pool.query(
