@@ -522,17 +522,36 @@
           e paga a anuidade. Enquanto isso, já pode pesquisar nomes disponíveis por lá — <strong>sem registrar</strong>.</p>
       </div>
       <div class="card bg-blue-50 border border-blue-200 text-sm text-blue-900">
-        <div class="font-semibold">💳 Anuidade: <span id="dom-valor">R$ 200,00</span> a cada 12 meses</div>
-        <p class="mt-1">O valor <strong>não é só o domínio</strong>: ele inclui o registro do domínio <strong>e a taxa de administração do serviço</strong>
+        <div class="font-semibold">💳 Anuidade a cada 12 meses: domínio próprio <span id="dom-valor">R$ 200,00</span> · subdomínio <span id="dom-valor-sub">R$ 100,00</span></div>
+        <p class="mt-1">O valor <strong>não é só o endereço</strong>: ele inclui o registro (no domínio próprio) <strong>e a taxa de administração do serviço</strong>
           (configuração, DNS, hospedagem da sua página no seu endereço e suporte). É renovado a cada 12 meses — avisamos pelo WhatsApp antes de vencer.</p>
       </div>
       <div id="dom-status" class="hidden card"></div>
       <div id="dom-form" class="card space-y-4">
         <label id="dom-quero-label" class="flex items-start gap-2 text-sm font-semibold text-gray-700">
           <input id="dom-quero" type="checkbox" class="mt-0.5" onchange="toggleDominioForm()">
-          <span>Quero usar domínio próprio na minha página</span>
+          <span>Quero um endereço próprio na minha página (domínio ou subdomínio)</span>
         </label>
         <div id="dom-campos" class="hidden space-y-3">
+          <div class="grid sm:grid-cols-2 gap-2 text-sm">
+            <label class="flex items-start gap-2 border border-gray-300 rounded-lg px-3 py-2 cursor-pointer">
+              <input type="radio" name="dom-tipo" value="proprio" class="mt-0.5" checked onchange="toggleDominioTipo()">
+              <span><strong>Domínio próprio</strong><br><span class="text-gray-500">suaempresa.com.br — R$ 200,00/ano</span></span>
+            </label>
+            <label class="flex items-start gap-2 border border-gray-300 rounded-lg px-3 py-2 cursor-pointer">
+              <input type="radio" name="dom-tipo" value="sub" class="mt-0.5" onchange="toggleDominioTipo()">
+              <span><strong>Subdomínio</strong><br><span class="text-gray-500">suaempresa.consultas.etc.br — R$ 100,00/ano</span></span>
+            </label>
+          </div>
+          <div id="dom-sub" class="hidden">
+            <label class="block text-sm font-semibold text-gray-700 mb-1">Escolha o nome do seu endereço</label>
+            <div class="flex items-center gap-1">
+              <input id="dom-sub-nome" type="text" maxlength="63" autocapitalize="off" placeholder="suaempresa" class="flex-1 min-w-0 px-4 py-2 border border-gray-300 rounded-lg text-sm font-mono">
+              <span class="text-sm font-mono text-gray-600">.consultas.etc.br</span>
+            </div>
+            <p class="text-xs text-gray-400 mt-1">Letras, números e hífen, sem espaço e sem acento (ex.: <span class="font-mono">seunome</span> ou <span class="font-mono">suaempresa</span>).</p>
+          </div>
+          <div id="dom-proprio" class="space-y-3">
           <div class="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 text-sm text-amber-900">
             <div class="font-semibold">🔎 Antes, veja se o domínio está disponível</div>
             <p class="mt-1">Pesquise o nome que você quer no
@@ -547,8 +566,9 @@
               placeholder="suaempresa.com.br&#10;suaempresaconsultas.com.br"></textarea>
             <p class="text-xs text-gray-400 mt-1">Vale <strong>qualquer extensão</strong> (.com.br, .com, .net…); pode ser subdomínio (ex.: <span class="font-mono">loja.suaempresa.com.br</span>). Se a primeira opção não estiver disponível, usamos a próxima.</p>
           </div>
+          </div>
           <div id="dom-erro" class="hidden bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm"></div>
-          <button id="dom-btn" onclick="aderirDominio()" class="btn-primary">🔗 Aderir Domínio Próprio</button>
+          <button id="dom-btn" onclick="aderirDominio()" class="btn-primary">🔗 Aderir e pagar</button>
         </div>
       </div>
     </section>
@@ -731,6 +751,7 @@
         </div>
         <p>O site fica com o <strong>seu endereço</strong> (ex.: <em>suaempresa.com.br</em>) e <strong>sem nenhum vestígio</strong> de ligação com outra plataforma.</p>
         <p class="mt-2">💰 <strong>R$ 200,00 por ano</strong> — já inclui o domínio, a hospedagem, a configuração das DNS e a administração do serviço.</p>
+        <p class="mt-2">💡 Mais barato: <strong>subdomínio</strong> <em>suaempresa.consultas.etc.br</em> por <strong>R$ 100,00 por ano</strong>.</p>
         <p class="mt-2">👀 Veja um parceiro que já tem:
           <a href="https://vaniadespachante.com.br/" target="_blank" rel="noopener" class="font-bold text-purple-700 underline">vaniadespachante.com.br</a>
         </p>
@@ -756,7 +777,7 @@
   <div class="absolute inset-0 bg-black/50"></div>
   <div class="relative bg-white rounded-2xl shadow-2xl w-full max-w-md max-h-[92vh] overflow-y-auto">
     <div class="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-      <h3 class="text-lg font-bold text-gray-800">🔗 Domínio Próprio + Administração — <span id="dpix-valor">R$ 200,00</span>/ano</h3>
+      <h3 class="text-lg font-bold text-gray-800">🔗 <span id="dpix-tipo">Domínio Próprio</span> + Administração — <span id="dpix-valor">R$ 200,00</span>/ano</h3>
       <button onclick="fecharDominioPix()" class="text-gray-400 hover:text-gray-600 text-xl font-bold" aria-label="Fechar">✕</button>
     </div>
     <div id="dpix-corpo" class="px-6 py-5 space-y-4 text-sm text-gray-700"></div>
@@ -1309,7 +1330,8 @@ async function loadDominio() {
 function renderDominio() {
   const d = dominioInfo || {};
   const dom = d.dominio;
-  document.getElementById('dom-valor').textContent = fmt(d.valor);
+  document.getElementById('dom-valor').textContent = fmt(d.valorProprio);
+  document.getElementById('dom-valor-sub').textContent = fmt(d.valorSubdominio);
   const st = document.getElementById('dom-status');
   const form = document.getElementById('dom-form');
   const opcoes = dom && (dom.opcoes || []).length ? `<div class="text-xs text-gray-500 mt-2">Opções enviadas: ${dom.opcoes.map(esc).join(', ')}</div>` : '';
@@ -1341,8 +1363,13 @@ function renderDominio() {
   document.getElementById('dom-intro-obrigatorio').classList.toggle('hidden', !d.obrigatorio);
   if (d.obrigatorio && d.liberado) { document.getElementById('dom-quero').checked = true; toggleDominioForm(); }
   form.classList.toggle('hidden', !!ocupado || (!!d.obrigatorio && !d.liberado));
-  if (dom && dom.status === 'AGUARDANDO_PAGAMENTO' && !document.getElementById('dom-opcoes').value) {
-    document.getElementById('dom-opcoes').value = (dom.opcoes || []).join('\n');
+  if (dom && dom.status === 'AGUARDANDO_PAGAMENTO' && !document.getElementById('dom-opcoes').value && !document.getElementById('dom-sub-nome').value) {
+    const primeira = (dom.opcoes || [])[0] || '';
+    if (primeira.endsWith('.' + d.baseSubdominio)) {
+      document.getElementById('dom-sub-nome').value = primeira.slice(0, -(d.baseSubdominio.length + 1));
+      document.querySelector('input[name="dom-tipo"][value="sub"]').checked = true;
+      toggleDominioTipo();
+    } else document.getElementById('dom-opcoes').value = (dom.opcoes || []).join('\n');
     document.getElementById('dom-quero').checked = true;
     toggleDominioForm();
   }
@@ -1352,6 +1379,14 @@ function toggleDominioForm() {
   document.getElementById('dom-campos').classList.toggle('hidden', !document.getElementById('dom-quero').checked);
 }
 
+const tipoSubdominio = () => document.querySelector('input[name="dom-tipo"]:checked').value === 'sub';
+
+function toggleDominioTipo() {
+  document.getElementById('dom-sub').classList.toggle('hidden', !tipoSubdominio());
+  document.getElementById('dom-proprio').classList.toggle('hidden', tipoSubdominio());
+  erroDominio('');
+}
+
 function erroDominio(msg) {
   const el = document.getElementById('dom-erro');
   el.textContent = msg || '';
@@ -1359,6 +1394,13 @@ function erroDominio(msg) {
 }
 
 async function aderirDominio() {
+  if (tipoSubdominio()) {
+    const subdominio = document.getElementById('dom-sub-nome').value.trim();
+    erroDominio('');
+    if (!subdominio) { erroDominio('Escolha o nome do seu subdomínio.'); return; }
+    await gerarPixDominio({ subdominio });
+    return;
+  }
   const opcoes = document.getElementById('dom-opcoes').value.split(/[\n,;]+/).map(v => v.trim()).filter(Boolean);
   erroDominio('');
   if (!opcoes.length) { erroDominio('Informe pelo menos uma opção de domínio.'); return; }
@@ -1384,8 +1426,9 @@ async function gerarPixDominio(corpo) {
 
 function abrirDominioPix(d) {
   document.getElementById('dpix-valor').textContent = fmt(d.value);
+  document.getElementById('dpix-tipo').textContent = d.subdominio ? 'Subdomínio' : 'Domínio Próprio';
   document.getElementById('dpix-corpo').innerHTML = `
-    <p>Pague por PIX a anuidade do domínio próprio: <strong>${fmt(d.value)} por 12 meses</strong>, que inclui o <strong>domínio e a taxa de administração do serviço</strong>. ${d.renovacao ? 'A validade é estendida por mais 12 meses assim que o pagamento for confirmado.' : 'Assim que o pagamento for confirmado, a MC Despachadoria é avisada e o seu domínio fica ativo em até <strong>48 horas</strong>.'}</p>
+    <p>Pague por PIX a anuidade do ${d.subdominio ? 'subdomínio' : 'domínio próprio'}: <strong>${fmt(d.value)} por 12 meses</strong>, que inclui o <strong>endereço e a taxa de administração do serviço</strong>. ${d.renovacao ? 'A validade é estendida por mais 12 meses assim que o pagamento for confirmado.' : 'Assim que o pagamento for confirmado, a MC Despachadoria é avisada e o seu domínio fica ativo em até <strong>48 horas</strong>.'}</p>
     ${d.opcoes && d.opcoes.length ? `<div class="text-xs text-gray-500">Opções: ${d.opcoes.map(esc).join(', ')}</div>` : ''}
     <div class="flex justify-center"><img alt="QR Code PIX" class="w-56 h-56 border rounded-lg" src="data:image/png;base64,${esc(d.qrCode || '')}"></div>
     <div>

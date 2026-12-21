@@ -4038,6 +4038,14 @@ app.delete('/api/reseller/consultas/:serviceId', requireAuth, requireReseller, a
 // perde dias); vencido, o domínio ainda abre por DOMINIO_CARENCIA_DIAS e
 // depois volta para a home até renovar.
 const DOMINIO_PROPRIO_VALOR = 200.00;
+// Subdomínio nosso (dono, 21/12/2026): seunome.consultas.etc.br, R$ 100,00 pelos
+// mesmos 12 meses. O DNS de consultas.etc.br está no ClouDNS; nada a registrar.
+const SUBDOMINIO_BASE = 'consultas.etc.br';
+const SUBDOMINIO_VALOR = 100.00;
+const SUBDOMINIO_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.consultas\.etc\.br$/;
+const SUBDOMINIO_RESERVADOS = ['www', 'api', 'admin', 'mail', 'ftp', 'ns', 'ns1', 'ns2', 'painel'];
+const ehSubdominioNosso = d => SUBDOMINIO_RE.test(String(d || '')) && !SUBDOMINIO_RESERVADOS.includes(String(d).split('.')[0]);
+const valorDominio = d => (ehSubdominioNosso(d) ? SUBDOMINIO_VALOR : DOMINIO_PROPRIO_VALOR);
 const DOMINIO_PROPRIO_MESES = 12;
 const DOMINIO_PROPRIO_PRAZO_HORAS = 48;
 const DOMINIO_PROPRIO_MAX_OPCOES = 5;
@@ -4068,7 +4076,11 @@ function partesDaExtensao(d) {
   return pais.length === 2 && ['com', 'net', 'org', 'co', 'gov', 'edu'].includes(p[p.length - 2]) ? 2 : 1;
 }
 // "com.br" sozinho passa na forma, mas é só a extensão: falta o nome.
-const dominioValido = d => DOMINIO_RE.test(d) && d.split('.').length > partesDaExtensao(d);
+// consultas.etc.br é nosso: dele só vale um nome de um nível (o subdomínio do
+// parceiro), nunca a raiz.
+const dominioValido = d => (d === SUBDOMINIO_BASE || d.endsWith(`.${SUBDOMINIO_BASE}`))
+  ? ehSubdominioNosso(d)
+  : DOMINIO_RE.test(d) && d.split('.').length > partesDaExtensao(d);
 // Mais que "nome + extensão" é subdomínio.
 const ehSubdominio = d => String(d).split('.').length > partesDaExtensao(d) + 1;
 
@@ -4109,7 +4121,9 @@ app.get('/api/reseller/dominio', requireAuth, requireReseller, async (req, res) 
     res.json({
       obrigatorio: ex.obrigatorio, liberado: ex.liberado,
       dominio: dominioParaTela(r.rows[0]), podeRenovar: situacaoDominio(r.rows[0]).podeRenovar,
-      valor: DOMINIO_PROPRIO_VALOR, meses: DOMINIO_PROPRIO_MESES,
+      // valor = o da anuidade do que ele já tem (renovação).
+      valor: valorDominio(r.rows[0]?.dominio || r.rows[0]?.opcoes?.[0]), meses: DOMINIO_PROPRIO_MESES,
+      valorProprio: DOMINIO_PROPRIO_VALOR, valorSubdominio: SUBDOMINIO_VALOR, baseSubdominio: SUBDOMINIO_BASE,
       prazoHoras: DOMINIO_PROPRIO_PRAZO_HORAS, maxOpcoes: DOMINIO_PROPRIO_MAX_OPCOES,
     });
   } catch (err) {
@@ -4121,12 +4135,15 @@ app.get('/api/reseller/dominio', requireAuth, requireReseller, async (req, res) 
 // tela do parceiro e ao admin, que abre a mesma cobrança antes de salvar o
 // domínio de quem ainda não pagou. Sem renovação, grava as opções e deixa o
 // pedido em AGUARDANDO_PAGAMENTO — a baixa (baixarPagamentoDominio) é a mesma.
-async function criarPixDominio(user, { opcoes, renovacao }) {
+async function criarPixDominio(user, { opcoes, renovacao, dominio }) {
+  const nome = dominio || opcoes?.[0];
+  const valor = valorDominio(nome);
+  const tipo = ehSubdominioNosso(nome) ? 'Subdomínio' : 'Domínio próprio';
   const doc = (user.cpf_cnpj || '').replace(/\D/g, '');
   const nameParts = (user.name || 'Parceiro').trim().split(/\s+/);
   const payment = await mpReq('POST', '/v1/payments', {
-    transaction_amount: DOMINIO_PROPRIO_VALOR,
-    description: `${renovacao ? 'Renovação — ' : ''}Domínio próprio + taxa de administração (12 meses) MC Despachadoria — ${user.name}`,
+    transaction_amount: valor,
+    description: `${renovacao ? 'Renovação — ' : ''}${tipo} + taxa de administração (12 meses) MC Despachadoria — ${user.name}`,
     payment_method_id: 'pix',
     payer: {
       email: user.email,
@@ -4141,7 +4158,7 @@ async function criarPixDominio(user, { opcoes, renovacao }) {
   await pool.query(
     `INSERT INTO pix_payments (user_id, gateway_id, value, status, purpose)
      VALUES ($1,$2,$3,'PENDING','DOMINIO') ON CONFLICT (gateway_id) DO NOTHING`,
-    [user.id, String(payment.id), DOMINIO_PROPRIO_VALOR]
+    [user.id, String(payment.id), valor]
   );
   if (!renovacao) {
     await pool.query(
@@ -4149,7 +4166,7 @@ async function criarPixDominio(user, { opcoes, renovacao }) {
        VALUES ($1,$2,'AGUARDANDO_PAGAMENTO',$3,$4)
        ON CONFLICT (parceiro_id) DO UPDATE SET opcoes=EXCLUDED.opcoes, status='AGUARDANDO_PAGAMENTO',
          gateway_id=EXCLUDED.gateway_id, valor=EXCLUDED.valor, updated_at=NOW()`,
-      [user.id, JSON.stringify(opcoes), String(payment.id), DOMINIO_PROPRIO_VALOR]
+      [user.id, JSON.stringify(opcoes), String(payment.id), valor]
     );
   }
   return {
@@ -4157,7 +4174,8 @@ async function criarPixDominio(user, { opcoes, renovacao }) {
     qrCode: txData.qr_code_base64,
     pixCopiaECola: txData.qr_code,
     expirationDate: payment.date_of_expiration,
-    value: DOMINIO_PROPRIO_VALOR,
+    value: valor,
+    subdominio: ehSubdominioNosso(nome),
     opcoes: opcoes || [],
     renovacao,
   };
@@ -4184,6 +4202,20 @@ app.post('/api/reseller/dominio/pix', requireAuth, requireReseller, bloquearApiP
         return res.status(403).json({ error: 'A MC Despachadoria ainda está configurando a sua conta. Você receberá o aviso no WhatsApp quando o link do domínio for liberado.' });
       if (ocupado)
         return res.status(409).json({ error: atual.status === 'ATIVO' ? 'Seu domínio próprio já está ativo.' : 'O pagamento já foi recebido e o seu domínio está em configuração.' });
+    }
+    if (!renovacao && req.body?.subdominio != null) {
+      // "seunome" ou o endereço inteiro; como o espaço é nosso, dá para dizer
+      // na hora se o nome está livre.
+      let nome = normalizarDominio(req.body.subdominio);
+      if (nome && !nome.includes('.')) nome = `${nome}.${SUBDOMINIO_BASE}`;
+      if (!ehSubdominioNosso(nome))
+        return res.status(400).json({ error: `Nome inválido. Use só letras, números e hífen (ex.: suaempresa.${SUBDOMINIO_BASE}).` });
+      const usado = await pool.query(
+        `SELECT 1 FROM parceiro_dominios WHERE parceiro_id<>$1
+            AND (dominio=$2 OR (status IN ('CONFIGURANDO','ATIVO') AND opcoes->>0=$2))`, [req.user.id, nome]);
+      if (usado.rows.length) return res.status(409).json({ error: `${nome} já está em uso. Escolha outro nome.` });
+      opcoes = [nome];
+    } else if (!renovacao) {
       const brutas = Array.isArray(req.body?.opcoes) ? req.body.opcoes : String(req.body?.opcoes || '').split(/[\n,;]+/);
       opcoes = [...new Set(brutas.map(normalizarDominio).filter(Boolean))];
       if (!opcoes.length) return res.status(400).json({ error: 'Informe pelo menos um domínio.' });
@@ -4191,9 +4223,11 @@ app.post('/api/reseller/dominio/pix', requireAuth, requireReseller, bloquearApiP
         return res.status(400).json({ error: `Informe no máximo ${DOMINIO_PROPRIO_MAX_OPCOES} opções de domínio.` });
       const invalida = opcoes.find(d => !dominioValido(d));
       if (invalida) return res.status(400).json({ error: `Domínio inválido: "${invalida}". Use o formato meusite.com.br ou meusite.com.` });
+      if (opcoes.some(d => d.endsWith(SUBDOMINIO_BASE)))
+        return res.status(400).json({ error: `Para um endereço em ${SUBDOMINIO_BASE}, escolha a opção Subdomínio.` });
     }
 
-    res.json(await criarPixDominio(user, { opcoes, renovacao }));
+    res.json(await criarPixDominio(user, { opcoes, renovacao, dominio: renovacao ? (atual.dominio || atual.opcoes?.[0]) : null }));
   } catch (err) {
     console.error('Erro ao criar PIX do domínio próprio:', err.message);
     await alertAdminPixFalha(err, 'Domínio próprio (/api/reseller/dominio/pix)');
@@ -4213,8 +4247,9 @@ async function baixarPagamentoDominio(client, p, gatewayId) {
             prazo_ate=NOW() + ($3 || ' hours')::interval, valido_ate=NOW() + ($4 || ' months')::interval,
             aviso_vencimento_em=NULL, updated_at=NOW()
       WHERE parceiro_id=$1 AND status IN ('AGUARDANDO_PAGAMENTO','CANCELADO')
+        AND (valor IS NULL OR valor <= $5)
       RETURNING opcoes, prazo_ate, valido_ate, dominio`,
-    [p.user_id, gatewayId, String(DOMINIO_PROPRIO_PRAZO_HORAS), meses]
+    [p.user_id, gatewayId, String(DOMINIO_PROPRIO_PRAZO_HORAS), meses, p.value]
   );
   let renovacao = false;
   if (!r.rows.length) {
@@ -4235,24 +4270,26 @@ async function avisarPagamentoDominio(d) {
   const quando = v => v ? new Date(v).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '-';
   const dia = v => v ? new Date(v).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '-';
   const opcoes = (d.opcoes || []).map((o, i) => `${i + 1}. ${o}`).join('\n');
+  const sub = ehSubdominioNosso(d.dominio || d.opcoes?.[0]);
+  const nome = sub ? 'subdomínio' : 'domínio próprio';
   let msgDono;
   if (!d.achou) {
     msgDono = `⚠️ *PIX de domínio próprio pago sem pedido em aberto*\n\nParceiro: ${d.name} (${d.email})\nValor: ${fmtMoneyBRL(d.valor)}\n` +
-      'Não achei pedido de domínio dele para dar baixa — confira em Admin → Parceiros.';
+      'Não achei pedido de domínio dele (com esse valor) para dar baixa — confira em Admin → Parceiros.';
   } else if (d.renovacao) {
-    msgDono = `🔄 *Domínio próprio renovado*\n\nParceiro: ${d.name}\nE-mail: ${d.email}\nDomínio: ${d.dominio || '(ainda em configuração)'}\n` +
+    msgDono = `🔄 *${sub ? 'Subdomínio' : 'Domínio próprio'} renovado*\n\nParceiro: ${d.name}\nE-mail: ${d.email}\nDomínio: ${d.dominio || '(ainda em configuração)'}\n` +
       `Valor: ${fmtMoneyBRL(d.valor)}\nVálido até: ${dia(d.valido_ate)}`;
   } else {
-    msgDono = `🌐 *Domínio próprio pago*\n\nParceiro: ${d.name}\nE-mail: ${d.email}\nWhatsApp: ${d.phone || '-'}\n` +
-      `Valor: ${fmtMoneyBRL(d.valor)} (anuidade: domínio + taxa de administração, válido até ${dia(d.valido_ate)})\n\nOpções de domínio (em ordem de preferência):\n${opcoes}\n\n` +
-      `⏱️ Prazo para ativar: ${quando(d.prazo_ate)} (${DOMINIO_PROPRIO_PRAZO_HORAS} h).\nConfigure o DNS/Vercel e marque como ativo em Admin → Parceiros.`;
+    msgDono = `🌐 *${sub ? 'Subdomínio' : 'Domínio próprio'} pago*\n\nParceiro: ${d.name}\nE-mail: ${d.email}\nWhatsApp: ${d.phone || '-'}\n` +
+      `Valor: ${fmtMoneyBRL(d.valor)} (anuidade: ${nome} + taxa de administração, válido até ${dia(d.valido_ate)})\n\n${sub ? 'Subdomínio pedido' : 'Opções de domínio (em ordem de preferência)'}:\n${opcoes}\n\n` +
+      `⏱️ Prazo para ativar: ${quando(d.prazo_ate)} (${DOMINIO_PROPRIO_PRAZO_HORAS} h).\n${sub ? 'Nada a registrar: confira o nome e marque como ativo' : 'Configure o DNS/Vercel e marque como ativo'} em Admin → Parceiros.`;
   }
   await sendWhatsApp(DOMINIO_AVISO_WHATSAPP, msgDono).catch(() => {});
   if (d.achou && d.phone) {
     await sendWhatsApp(d.phone, d.renovacao
-      ? `✅ Recebemos a renovação do seu *domínio próprio* (${fmtMoneyBRL(d.valor)} — domínio + taxa de administração do serviço). Ele fica ativo até ${dia(d.valido_ate)}.`
-      : `✅ Recebemos o pagamento do seu *domínio próprio* (${fmtMoneyBRL(d.valor)} por ano — domínio + taxa de administração do serviço).\n\n` +
-        `A MC Despachadoria vai configurar o domínio e ele fica ativo em até ${DOMINIO_PROPRIO_PRAZO_HORAS} horas. ` +
+      ? `✅ Recebemos a renovação do seu *${nome}* (${fmtMoneyBRL(d.valor)} — ${nome} + taxa de administração do serviço). Ele fica ativo até ${dia(d.valido_ate)}.`
+      : `✅ Recebemos o pagamento do seu *${nome}* (${fmtMoneyBRL(d.valor)} por ano — ${nome} + taxa de administração do serviço).\n\n` +
+        `A MC Despachadoria vai configurar o ${nome} e ele fica ativo em até ${DOMINIO_PROPRIO_PRAZO_HORAS} horas. ` +
         'Você acompanha pelo seu painel de parceiro, em "Domínio Próprio".',
       { marca: false }
     ).catch(() => {});
@@ -4269,18 +4306,19 @@ async function avisarVencimentoDominios() {
       WHERE u.id=d.parceiro_id AND d.status IN ('CONFIGURANDO','ATIVO') AND d.valido_ate IS NOT NULL
         AND d.valido_ate <= NOW() + ($1 || ' days')::interval
         AND (d.aviso_vencimento_em IS NULL OR (d.valido_ate <= NOW() AND d.aviso_vencimento_em < d.valido_ate))
-      RETURNING u.name, u.phone, d.dominio, d.valido_ate`,
+      RETURNING u.name, u.phone, d.dominio, d.opcoes, d.valido_ate`,
     [String(DOMINIO_RENOVAR_DIAS_ANTES)]
   );
   for (const d of r.rows) {
     const dia = new Date(d.valido_ate).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
     const vencido = new Date(d.valido_ate).getTime() <= Date.now();
+    const valor = valorDominio(d.dominio || d.opcoes?.[0]);
     if (d.phone) {
       await sendWhatsApp(d.phone, vencido
         ? `⚠️ A anuidade do seu domínio próprio${d.dominio ? ` (${d.dominio})` : ''} venceu em ${dia}. ` +
-          `Renove (${fmtMoneyBRL(DOMINIO_PROPRIO_VALOR)}, domínio + taxa de administração do serviço) no seu painel de parceiro, em "Domínio Próprio", para a sua página continuar abrindo por ele.`
+          `Renove (${fmtMoneyBRL(valor)}, domínio + taxa de administração do serviço) no seu painel de parceiro, em "Domínio Próprio", para a sua página continuar abrindo por ele.`
         : `🔔 A anuidade do seu domínio próprio${d.dominio ? ` (${d.dominio})` : ''} vence em ${dia}. ` +
-          `Renove (${fmtMoneyBRL(DOMINIO_PROPRIO_VALOR)}, domínio + taxa de administração do serviço) no seu painel de parceiro, em "Domínio Próprio".`,
+          `Renove (${fmtMoneyBRL(valor)}, domínio + taxa de administração do serviço) no seu painel de parceiro, em "Domínio Próprio".`,
         { marca: false }
       ).catch(() => {});
     }
@@ -4880,7 +4918,8 @@ app.post('/api/admin/revendedores/:id/liberar-dominio', requireAuth, requireSupe
       const base = WEBHOOK_BASE_URL || 'https://www.despachantesconsultas.com.br';      whatsapp = !!(await sendWhatsApp(u.rows[0].phone,
         `🔗 *Seu domínio próprio já pode ser pedido!*\n\nSua conta de parceiro está configurada. Agora:\n` +
         `1. Pesquise no registro.br (https://registro.br) o nome que você quer (.com, .net e outras extensões fora do .br: em um site de registro de domínios) — *só veja se está disponível, não registre*.\n` +
-        `2. Acesse o link abaixo, entre com seu e-mail e senha, abra "Domínio Próprio" no menu, informe até ${DOMINIO_PROPRIO_MAX_OPCOES} opções disponíveis e pague a anuidade de ${fmtMoneyBRL(DOMINIO_PROPRIO_VALOR)} (domínio + taxa de administração do serviço, por 12 meses).\n\n` +
+        `2. Acesse o link abaixo, entre com seu e-mail e senha, abra "Domínio Próprio" no menu, informe até ${DOMINIO_PROPRIO_MAX_OPCOES} opções disponíveis e pague a anuidade de ${fmtMoneyBRL(DOMINIO_PROPRIO_VALOR)} (domínio + taxa de administração do serviço, por 12 meses).\n` +
+        `Ou escolha um *subdomínio* (suaempresa.${SUBDOMINIO_BASE}) por ${fmtMoneyBRL(SUBDOMINIO_VALOR)} por 12 meses, sem precisar pesquisar nada.\n\n` +
         `${base}/painel/revendedor\n\nDepois do pagamento, o seu domínio fica ativo em até ${DOMINIO_PROPRIO_PRAZO_HORAS} horas.`,
         { marca: false }
       ).catch(() => false));

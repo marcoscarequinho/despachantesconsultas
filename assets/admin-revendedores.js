@@ -38,8 +38,8 @@
             <strong>preço que o cliente dele paga</strong> (nunca abaixo do custo). O ganho dele é a diferença entre esse preço e o
             custo, enviado <strong>na hora</strong> por PIX para a chave cadastrada. O custo é o preço do site — ou o
             <strong>desconto</strong> que você der a ele em cada consulta (📊 → Consultas e custos). Domínio próprio: anuidade de
-            R$ 200,00 por ano (domínio + taxa de administração do serviço) paga pelo parceiro. <strong>Parceiro novo só é aceito com domínio próprio</strong>:
-            cadastre, configure a conta e libere o link do domínio no 📊 dele — ele confere a disponibilidade no registro.br, informa as opções e paga;
+            R$ 200,00 por ano (domínio + taxa de administração do serviço), ou R$ 100,00 no subdomínio nome.consultas.etc.br, paga pelo parceiro. <strong>Parceiro novo só é aceito com domínio próprio</strong>:
+            cadastre, configure a conta e libere o link do domínio no 📊 dele — ele confere a disponibilidade no registro.br, informa as opções e paga (no subdomínio, só o nome);
             depois você registra, configura o DNS e marca como ativo. Os parceiros anteriores seguem sem exigência.
           </p>
         </div>
@@ -171,7 +171,7 @@
       <div id="modal-dominio-pix-admin" class="modal-backdrop hidden">
         <div class="modal-box" style="max-width:460px">
           <div class="flex items-center justify-between px-6 py-4 border-b border-gray-100">
-            <h3 class="font-bold text-gray-800">💳 Domínio próprio — R$ 200,00</h3>
+            <h3 class="font-bold text-gray-800">💳 Anuidade do domínio</h3>
             <button onclick="rvFecharDominioPix()" class="text-gray-400 hover:text-gray-600 text-xl font-bold">✕</button>
           </div>
           <div id="rvdp-corpo" class="p-6 space-y-4 text-sm text-gray-700"></div>
@@ -417,6 +417,7 @@
             <div class="text-xs text-gray-500 space-y-1">
               <p>1. Confira no <a href="https://registro.br/" target="_blank" rel="noopener" class="text-blue-700 underline">registro.br</a> qual das opções está <strong>disponível</strong> (extensão que não é .br: num registrador de domínios; no .br, é só pesquisar o nome — a consulta não registra nada).</p>
               <p>2. Registre o domínio, deixe o DNS no ClouDNS (dois registros A <span class="font-mono">@ → 216.150.1.1</span> e <span class="font-mono">@ → 216.150.16.1</span>, CNAME <span class="font-mono">www → 04fcb7a5d0e495dc.vercel-dns-016.com</span>, e nenhum outro A/AAAA ou redirecionamento no @ e no www — ao salvar como Ativo, o aviso mostra os valores que a Vercel pedir). O domínio → parceiro é pelo banco, como no WordPress multisite.</p>
+              <p><strong>Subdomínio (nome.consultas.etc.br):</strong> nada a registrar; é só informar e marcar como <strong>Ativo</strong>. O ClouDNS de consultas.etc.br precisa do CNAME <span class="font-mono">* → 04fcb7a5d0e495dc.vercel-dns-016.com</span> (uma vez só).</p>
               <p>3. Depois que o domínio apontar, informe-o aqui e marque como <strong>Ativo</strong>: o domínio (e o www) é adicionado sozinho no projeto da Vercel, que gera o HTTPS, e a raiz dele passa a abrir a página do parceiro.</p>
             </div>
             <input id="rvd-dom-nome" class="input-field font-mono" placeholder="dominio.com.br" value="${esc((dom && dom.dominio) || (dom && dom.opcoes && dom.opcoes[0]) || '')}">
@@ -620,6 +621,9 @@
   // não cobra nada, e "pago por fora" salva sem PIX, como antes.
   const anuidadePaga = d => d && (d.status === 'CONFIGURANDO' || d.status === 'ATIVO') && !vencido(d);
 
+  // Mesma regra do servidor (valorDominio): subdomínio nosso custa menos.
+  const valorDe = nome => (/^[a-z0-9-]+\.consultas\.etc\.br$/i.test(String(nome || '').trim().replace(/^(https?:\/\/)?(www\.)?/i, '').replace(/\/$/, '')) ? 'R$ 100,00' : 'R$ 200,00');
+
   window.rvSalvarDominio = async function (ev, id) {
     ev.preventDefault();
     const status = document.getElementById('rvd-dom-status').value;
@@ -632,7 +636,7 @@
   };
 
   window.rvLiberarDominio = async function (id, liberar) {
-    if (liberar && !confirm('Liberar o link do domínio? O parceiro recebe o aviso no WhatsApp e passa a poder informar os domínios (já conferidos no registro.br) e pagar a anuidade de R$ 200,00.')) return;
+    if (liberar && !confirm('Liberar o link do domínio? O parceiro recebe o aviso no WhatsApp e passa a poder informar os domínios (já conferidos no registro.br) e pagar a anuidade (R$ 200,00 no domínio próprio, R$ 100,00 no subdomínio).')) return;
     const d = await acao(`/api/admin/revendedores/${id}/liberar-dominio`, { method: 'POST', body: JSON.stringify({ liberar }) });
     if (!d) return;
     toast(!liberar ? 'Link do domínio fechado.' : d.whatsapp ? 'Link liberado e enviado no WhatsApp.' : 'Link liberado (o WhatsApp não foi enviado — avise o parceiro).');
@@ -656,11 +660,11 @@
     clearInterval(dominioPixPoll);
     const temFone = !!foneAtual;
     document.getElementById('rvdp-corpo').innerHTML = `
-      <p>Este parceiro ainda não pagou a anuidade do domínio próprio: <strong>R$ 200,00 por 12 meses</strong>, que inclui a
-        <strong>taxa de registro do domínio e o serviço de configuração</strong> (DNS e HTTPS).</p>
+      <p>Este parceiro ainda não pagou a anuidade: <strong>${valorDe(dados.dominio)} por 12 meses</strong>, que inclui o
+        <strong>endereço e o serviço de configuração</strong> (DNS e HTTPS).</p>
       <p class="text-xs text-gray-500">Domínio: <span class="font-mono">${esc(dados.dominio || '—')}</span></p>
       <label class="flex items-center gap-2 text-sm"><input id="rvdp-whats" type="checkbox" ${temFone ? 'checked' : 'disabled'}> Enviar o PIX para o WhatsApp do parceiro${temFone ? '' : ' (sem WhatsApp no cadastro)'}</label>
-      <button id="rvdp-gerar" onclick="rvGerarDominioPix()" class="btn-primary w-full justify-center">Gerar PIX de R$ 200,00</button>
+      <button id="rvdp-gerar" onclick="rvGerarDominioPix()" class="btn-primary w-full justify-center">Gerar PIX de ${valorDe(dados.dominio)}</button>
       <div id="rvdp-pix"></div>
       <button onclick="rvSalvarSemPix()" class="btn-ghost w-full justify-center text-xs">Já pagou por fora — salvar sem PIX</button>`;
     openModal('modal-dominio-pix-admin');
@@ -702,7 +706,7 @@
 
   window.rvSalvarSemPix = async function () {
     const { id, dados } = dominioPixPendente || {};
-    if (!id || !confirm('Salvar sem cobrar? Use só se o parceiro já pagou os R$ 200,00 por fora.')) return;
+    if (!id || !confirm(`Salvar sem cobrar? Use só se o parceiro já pagou os ${valorDe(dados.dominio)} por fora.`)) return;
     window.rvFecharDominioPix();
     await gravarDominio(id, dados);
   };
