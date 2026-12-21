@@ -25727,17 +25727,24 @@ app.delete('/api/admin/atpve-pedidos/:id', requireAuth, requireSuperAdmin, async
 const noCache = (res) => res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
 
 // ── GET /api/html/:token ──────────────────────────────────────────────────────
-app.get('/api/html/:token', requireAuth, async (req, res) => {
+// Sem login (dono, 21/12/2026): o despachante manda o link para o cliente dele.
+// Quem protege é o próprio token (32 bytes aleatórios) e o prazo de 7 dias. A
+// marca é a do DONO da consulta, porque quem abre não está logado. PDF do
+// pdf_cache não sai por aqui: esse segue pelo /api/pdf, com login.
+app.get('/api/html/:token', async (req, res) => {
   try {
     const r = await pool.query(
-      `SELECT pdf_data FROM pdf_cache WHERE token=$1 AND user_id=$2 AND expires_at > NOW()`,
-      [req.params.token, req.user.id]
+      `SELECT pdf_data, user_id FROM pdf_cache WHERE token=$1 AND expires_at > NOW()`,
+      [req.params.token]
     );
-    if (!r.rows.length)
+    const buf = r.rows.length ? Buffer.from(r.rows[0].pdf_data, 'base64') : null;
+    if (!buf || buf.subarray(0, 4).toString('latin1') === '%PDF')
       return res.status(404).send('<p style="font-family:sans-serif;padding:2rem">Relatório não encontrado ou expirado.</p>');
-    const buf = Buffer.from(r.rows[0].pdf_data, 'base64');
     res.setHeader('Content-Type', 'text/html; charset=UTF-8');
-    const marca = marcaAtual();
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    noCache(res);
+    const marca = await marcaDoUsuarioCache(r.rows[0].user_id).catch(() => null);
     return res.send(marca ? comMarca(buf.toString('utf8'), marca) : buf);
   } catch (err) {
     res.status(500).send('<p>Erro interno.</p>');
