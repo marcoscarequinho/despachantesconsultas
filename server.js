@@ -14149,6 +14149,11 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       }
 
       await notifyAdminNewQuery(user, service, price, { placa });
+
+      // O link abre sem login: o despachante repassa ao cliente dele. No @consultar
+      // quem manda é o próprio robô.
+      if (user.phone && !noContextoWhats())
+        await sendWhatsApp(user.phone, `✅ *${service.name}* — ${placa}\n\nResultado: ${WEBHOOK_BASE_URL || 'https://www.despachantesconsultas.com.br'}/api/html/${token}`).catch(() => {});
       return res.json({ success: true, result: { status: 'Relatório gerado com sucesso' }, charged: price, html_token: token });
     }
 
