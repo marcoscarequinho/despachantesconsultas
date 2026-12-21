@@ -22181,6 +22181,10 @@ async function fecharConsultaPixAguardando(queryId = null) {
 const CSV_COMPLETA_SERVICE_ID = 'csv-completa';
 const APIBRASIL_URL = 'https://gateway.apibrasil.io/api/v2/consulta/veiculos/credits';
 const APIBRASIL_TOKEN = process.env.APIBRASIL_TOKEN || '';
+// Busca do resultado da assíncrona ("vehicles", em inglês, como na documentação).
+const APIBRASIL_BUSCA_URL = 'https://gateway.apibrasil.io/api/v2/consulta/vehicles/credits';
+const CSV_ASSINCRONA_ESPERA_MS = 150000;
+app.post('/api/webhooks/apibrasil', (req, res) => res.sendStatus(200));
 const CSV_COMPLETA_BLOCOS = [
   ['csv', 'Certificado de Segurança Veicular (CSV)'],
   ['bin_nacional', 'Veículo (base nacional)'],
@@ -22210,28 +22214,73 @@ function limparApiBrasil(v) {
   return (v === null || v === undefined || String(v).trim() === '') ? undefined : v;
 }
 
-async function consultarCsvCompleta(placa) {
-  const fora = { status: 503, erro: `${CONSULTA_FORA_MSG} Nada foi cobrado.` };
-  if (!APIBRASIL_TOKEN) { console.error('[csv-completa] APIBRASIL_TOKEN ausente'); return fora; }
-  let status = 0, texto = '', json = null;
+// Status 0 = sem resposta (rede/tempo); json null = resposta ilegível.
+async function chamarApiBrasil(url, body, limiteMs = 120000) {
+  let status = 0, json = null;
   try {
-    const r = await fetch(APIBRASIL_URL, {
+    const r = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${APIBRASIL_TOKEN}` },
-      body: JSON.stringify({ tipo: 'csv-renainf-renajud-bin-proprietario', placa }),
-      signal: AbortSignal.timeout(120000),
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(limiteMs),
     });
     status = r.status;
-    texto = await r.text();
-    try { json = JSON.parse(texto); } catch { /* tratada abaixo */ }
+    json = await r.json().catch(() => null);
   } catch (e) {
     console.error('[csv-completa] falha na chamada:', e.message);
-    return fora;
   }
+  return { status, json };
+}
+
+function csvApiBrasilCompleta({ status, json }) {
   const veic = json?.data?.veicular;
   const bin = veic?.bin_nacional;
   const csvOk = String(veic?.csv?.status_retorno?.codigo ?? '') === '1' || Array.isArray(veic?.csv?.ocorrencias);
-  if (status >= 400 || !json || json.error !== false || !(bin?.chassi || bin?.renavam) || !csvOk) {
+  return status < 400 && json?.error === false && !!(bin?.chassi || bin?.renavam) && csvOk;
+}
+
+// "CSV Completa Assíncrona": dispara o pedido e busca o resultado pelo job-id
+// (mesmo preço, R$ 4,00, cobrado só quando o processamento termina com sucesso).
+// webhook_url é obrigatório; quem vale é a busca, o webhook só responde 200.
+async function consultarCsvAssincrona(placa) {
+  const inicio = await chamarApiBrasil(APIBRASIL_URL, {
+    tipo: 'csv-renainf-renajud-bin-proprietario-async', placa,
+    webhook_url: `${WEBHOOK_BASE_URL || 'https://www.despachantesconsultas.com.br'}/api/webhooks/apibrasil`,
+  });
+  const jobId = inicio.json?.data?.['job-id'];
+  if (inicio.json?.error !== false || !jobId) return inicio;
+  const limite = Date.now() + CSV_ASSINCRONA_ESPERA_MS;
+  while (Date.now() < limite) {
+    await new Promise(r => setTimeout(r, 8000));
+    const busca = await chamarApiBrasil(APIBRASIL_BUSCA_URL,
+      { tipo: 'consultar-chave-csv-renainf-renajud-bin-proprietario', 'job-id': jobId }, 30000);
+    const d = busca.json?.data;
+    if (d?.job_status === 'completed')
+      {
+      // Na assíncrona "dados" vem como lista de um item (a documentação não mostra).
+      const dados = d.payload?.dados;
+      return { status: busca.status, json: { error: false, data: Array.isArray(dados) ? dados[0] : dados } };
+    }
+    if (d?.job_status === 'failed')
+      return { status: 502, json: { error: true, message: d.payload?.message } };
+  }
+  // Se terminar depois disso, o fornecedor cobra de nós e o cliente não paga.
+  console.error(`[csv-completa] assíncrona sem resultado no prazo (job ${jobId})`);
+  return { status: 504, json: { error: true, message: `sem resultado no prazo (job ${jobId})` } };
+}
+
+async function consultarCsvCompleta(placa) {
+  const fora = { status: 503, erro: `${CONSULTA_FORA_MSG} Nada foi cobrado.` };
+  if (!APIBRASIL_TOKEN) { console.error('[csv-completa] APIBRASIL_TOKEN ausente'); return fora; }
+  let resp = await chamarApiBrasil(APIBRASIL_URL, { tipo: 'csv-renainf-renajud-bin-proprietario', placa });
+  // Só tenta a assíncrona com a 1ª respondida: sem resposta, ela ainda pode cobrar.
+  if (!csvApiBrasilCompleta(resp) && resp.status && ![401, 402, 403].includes(resp.status)) {
+    console.error(`[csv-completa] síncrona sem resultado (HTTP ${resp.status}), tentando a assíncrona`);
+    resp = await consultarCsvAssincrona(placa);
+  }
+  const { status, json } = resp;
+  const veic = json?.data?.veicular;
+  if (!csvApiBrasilCompleta(resp)) {
     // Só a mensagem vai para o log: o corpo traz dados do proprietário.
     const msg = String(json?.message || '').slice(0, 200);
     console.error(`[csv-completa] sem resultado: HTTP ${status} ${msg}`);
