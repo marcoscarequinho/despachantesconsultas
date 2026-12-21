@@ -1565,6 +1565,8 @@ const SERVICES = [
     // responder); religado pelo dono.
     slowNote:'A consulta pode levar até 3 minutos (se a primeira base não responder, tentamos uma segunda). Só é cobrada se o PDF sair.' },
   // Numero ATPVe v2 — Placa Fácil (host facilplacaa.com.br), 03/12/2026. Ver consultarNumeroAtpveV2.
+  // CSV Completa — API Brasil (dono, 21/12/2026). Ver consultarCsvCompleta.
+  { id:'csv-completa', name:'CSV Completa', group:'Débitos e Documentação', basePrice:14.00, noMarkup:true, inputType:'placa', icon:'🛡️' },
   { id:'numero-atpve-v3', name:'Numero ATPVe v3', group:'Débitos e Documentação', basePrice:12.00, noMarkup:true, inputType:'placa', icon:'🔢',
     slowNote:'A consulta pode levar até 5 minutos. Só é cobrada se o resultado sair.' },
   { id:'numero-atpve-v2', name:'Numero ATPVe v2', group:'Débitos e Documentação', basePrice:12.00, noMarkup:true, inputType:'placa', icon:'🔢',
@@ -14355,6 +14357,48 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
 
     // ── Número do CRV v3 — Placa Fácil Pro (ver NUMERO_CRV_V3_SERVICE_ID) ───────
     // PDF montado do JSON; só cobra com o número do CRV na mão.
+    // ── CSV Completa — API Brasil (ver consultarCsvCompleta) ────────────────────
+    // Só cobra com o veículo e o bloco do CSV na resposta.
+    if (serviceId === CSV_COMPLETA_SERVICE_ID) {
+      const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
+      if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
+        return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
+
+      const cons = await consultarCsvCompleta(placa);
+      if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
+      let pdfBuf;
+      try {
+        pdfBuf = await juntarAnexosCsv(await buildDirectDataPdfBuffer(service, null, cons.relatorio, { placa }), cons.anexos);
+      } catch (e) {
+        console.error(`[${serviceId}] erro ao gerar PDF:`, e.message);
+        return res.status(500).json({ error: 'Erro ao gerar o PDF do relatório. Nada foi cobrado.' });
+      }
+
+      await debitarConsulta(userId, price);
+      const txRow = await pool.query(
+        `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
+        [userId, price, `Consulta: ${service.name} — ${placa}`]
+      );
+      const qRow = await pool.query(
+        `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, transaction_id, result_type)
+         VALUES ($1,$2,$3,$4,'success',$5,$6,'pdf') RETURNING id`,
+        [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
+      );
+      const token = crypto.randomBytes(32).toString('hex');
+      await pool.query(
+        `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
+        [qRow.rows[0].id, userId, token, pdfBuf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+      ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
+
+      await notifyAdminNewQuery(user, service, price, { placa });
+      const nomeArq = `mcdespachadoria-csv-completa-${placa}.pdf`;
+      if (user.phone)
+        await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${nomeArq}"`);
+      return res.send(pdfBuf);
+    }
+
     if (serviceId === NUMERO_CRV_V3_SERVICE_ID) {
       const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
       if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
@@ -22125,6 +22169,126 @@ async function fecharConsultaPixAguardando(queryId = null) {
 }
 
 // POST /api/consulta-pix — gera o PIX de UMA consulta (QR + copia e cola).
+// ── CSV Completa (API Brasil) ────────────────────────────────────────────────
+// POST /consulta/veiculos/credits { tipo, placa }; custo R$ 4,00. O erro pode vir
+// com HTTP 200 (campo "error"). A resposta traz o link de um PDF do fornecedor,
+// que NÃO é usado: o relatório é montado aqui, do JSON.
+const CSV_COMPLETA_SERVICE_ID = 'csv-completa';
+const APIBRASIL_URL = 'https://gateway.apibrasil.io/api/v2/consulta/veiculos/credits';
+const APIBRASIL_TOKEN = process.env.APIBRASIL_TOKEN || '';
+const CSV_COMPLETA_BLOCOS = [
+  ['csv', 'Certificado de Segurança Veicular (CSV)'],
+  ['bin_nacional', 'Veículo (base nacional)'],
+  ['proprietario_atual_veiculo', 'Proprietário atual'],
+  ['alertas', 'Alertas'],
+  ['renainf', 'Multas (Renainf)'],
+  ['renajud', 'Bloqueios judiciais (Renajud)'],
+  ['comunicado_venda', 'Comunicação de venda'],
+  ['recall', 'Recall'],
+];
+let apiBrasilAvisoEm = 0;
+
+// Tira status, logotipo e campos vazios. O código de segurança do CRV é outra
+// consulta do catálogo e não sai aqui.
+function limparApiBrasil(v) {
+  if (Array.isArray(v)) return v.map(limparApiBrasil).filter(x => x !== undefined);
+  if (v && typeof v === 'object') {
+    const out = {};
+    for (const [k, x] of Object.entries(v)) {
+      // image_file/pdf_file são o laudo anexado (base64): vão como páginas, não como texto.
+      if (['status_retorno', 'logo_fabricante', 'codigo_seguranca_crv', 'pdf', 'image_file', 'pdf_file'].includes(k)) continue;
+      const y = limparApiBrasil(x);
+      if (y !== undefined) out[k] = y;
+    }
+    return Object.keys(out).length ? out : undefined;
+  }
+  return (v === null || v === undefined || String(v).trim() === '') ? undefined : v;
+}
+
+async function consultarCsvCompleta(placa) {
+  const fora = { status: 503, erro: `${CONSULTA_FORA_MSG} Nada foi cobrado.` };
+  if (!APIBRASIL_TOKEN) { console.error('[csv-completa] APIBRASIL_TOKEN ausente'); return fora; }
+  let status = 0, texto = '', json = null;
+  try {
+    const r = await fetch(APIBRASIL_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${APIBRASIL_TOKEN}` },
+      body: JSON.stringify({ tipo: 'csv-renainf-renajud-bin-proprietario', placa }),
+      signal: AbortSignal.timeout(120000),
+    });
+    status = r.status;
+    texto = await r.text();
+    try { json = JSON.parse(texto); } catch { /* tratada abaixo */ }
+  } catch (e) {
+    console.error('[csv-completa] falha na chamada:', e.message);
+    return fora;
+  }
+  const veic = json?.data?.veicular;
+  const bin = veic?.bin_nacional;
+  const csvOk = String(veic?.csv?.status_retorno?.codigo ?? '') === '1' || Array.isArray(veic?.csv?.ocorrencias);
+  if (status >= 400 || !json || json.error !== false || !(bin?.chassi || bin?.renavam) || !csvOk) {
+    // Só a mensagem vai para o log: o corpo traz dados do proprietário.
+    const msg = String(json?.message || '').slice(0, 200);
+    console.error(`[csv-completa] sem resultado: HTTP ${status} ${msg}`);
+    if ([401, 402, 403].includes(status) || /saldo|token/i.test(msg)) {
+      if (ADMIN_PHONE && Date.now() - apiBrasilAvisoEm > 3600 * 1000) {
+        apiBrasilAvisoEm = Date.now();
+        await sendWhatsApp(ADMIN_PHONE, `🚨 *API Brasil recusou a CSV Completa*\nHTTP ${status}: "${msg}" (placa ${placa}).\n\nConfira o saldo e a chave. Nada foi cobrado do cliente.`, { marca: false }).catch(() => {});
+      }
+      return fora;
+    }
+    if (!json || status >= 500) return fora;
+    return { status: 422, erro: 'Não foi possível obter a CSV dessa placa. Nada foi cobrado.' };
+  }
+  const relatorio = {};
+  for (const [chave, titulo] of CSV_COMPLETA_BLOCOS) {
+    const bloco = veic[chave];
+    if (!bloco) continue;
+    const limpo = limparApiBrasil(bloco);
+    // Bloco que falhou no fornecedor não pode sair como "nada consta".
+    const cod = String(bloco.status_retorno?.codigo ?? '1');
+    const vazio = !limpo || Object.values(limpo).every(x => String(x) === '0');
+    relatorio[titulo] = vazio ? { Resultado: cod === '1' ? 'Nada consta' : 'Indisponível no momento' } : limpo;
+  }
+  return { relatorio, anexos: anexosCsv(veic.csv?.ocorrencias) };
+}
+
+// Laudos anexados à ocorrência do CSV: PDF se houver, senão a imagem. O nome do
+// campo com o base64 não está documentado, então a busca é pelo conteúdo.
+function anexosCsv(ocorrencias) {
+  const acharB64 = (o, inicio) => Object.values(o || {}).find(v => typeof v === 'string' && inicio.test(v));
+  const anexos = [];
+  for (const oc of Array.isArray(ocorrencias) ? ocorrencias : []) {
+    const pdf = acharB64(oc?.pdf_file, /^JVBER/);
+    const img = acharB64(oc?.image_file, /^(iVBOR|\/9j\/)/);
+    if (pdf) anexos.push({ tipo: 'pdf', b64: pdf });
+    else if (img) anexos.push({ tipo: img.startsWith('iVBOR') ? 'png' : 'jpg', b64: img });
+  }
+  return anexos;
+}
+
+// Acrescenta os laudos ao fim do relatório. Anexo ilegível é ignorado (só log).
+async function juntarAnexosCsv(relatorioBuf, anexos) {
+  if (!anexos?.length) return relatorioBuf;
+  const final = await PDFLibDocument.load(relatorioBuf);
+  for (const a of anexos) {
+    try {
+      const bytes = Buffer.from(a.b64, 'base64');
+      if (a.tipo === 'pdf') {
+        const src = await PDFLibDocument.load(bytes, { ignoreEncryption: true });
+        (await final.copyPages(src, src.getPageIndices())).forEach(p => final.addPage(p));
+      } else {
+        const img = a.tipo === 'png' ? await final.embedPng(bytes) : await final.embedJpg(bytes);
+        const { width, height } = img.scaleToFit(555, 802);
+        final.addPage([595, 842]).drawImage(img, { x: (595 - width) / 2, y: (842 - height) / 2, width, height });
+      }
+    } catch (e) {
+      console.error('[csv-completa] anexo do laudo ilegível:', e.message);
+    }
+  }
+  return Buffer.from(await final.save());
+}
+
 // PDF já entregue do Numero ATPVe v2/v3 para a placa pedida (null = consulta normal).
 async function numeroAtpveDaPlaca(serviceId, params, nome) {
   if (serviceId !== NUMERO_ATPVE_V2_SERVICE_ID && serviceId !== NUMERO_ATPVE_V3_SERVICE_ID) return null;
