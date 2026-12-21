@@ -6517,7 +6517,17 @@ async function submitQuery(e) {
   // Consultas cobertas pelo "Pague apenas esta consulta": pop-up com as três
   // saídas (saldo / recarga PIX / pagar só esta). Só a escolha "saldo" segue o
   // fluxo de sempre; "pix" gera o QR e roda a consulta depois do pagamento.
-  if (selectedSvc.pagaPorConsulta && !(selectedSvc.pagaPorConsultaSemUf || []).includes(String(params.uf || '').toUpperCase()) && !editingComunicacaoVendaQueryId) {
+  // Numero ATPVe de placa já consultada sai sem custo: não abre o pop-up de pagamento.
+  let semCusto = false;
+  if (['numero-atpve-v2', 'numero-atpve-v3'].includes(selectedSvc.id)) {
+    try {
+      const r = await fetch(`/api/numero-atpve/anterior?servico=${selectedSvc.id}&placa=${encodeURIComponent(params.placa || '')}`);
+      semCusto = !!(await r.json()).existe;
+    } catch {}
+    if (semCusto) toast('Placa já consultada: PDF sem custo.');
+  }
+
+  if (!semCusto && selectedSvc.pagaPorConsulta && !(selectedSvc.pagaPorConsultaSemUf || []).includes(String(params.uf || '').toUpperCase()) && !editingComunicacaoVendaQueryId) {
     // Só PIX na hora (ATPVe Rio v2): vai direto ao QR Code/copia e cola, sem pedir saldo.
     if (selectedSvc.soPix) { await pagarSomenteEstaConsulta(selectedSvc, params); return; }
     const escolha = await escolherPagamentoConsulta(selectedSvc, params);

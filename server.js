@@ -2696,6 +2696,17 @@ async function initDB() {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_placafacil_consumo_data ON placafacil_consumo(created_at);`);
+  // Numero ATPVe v2/v3: resultado que saiu, para a placa repetida (ver numeroAtpveAnterior).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS atpve_numero_cache (
+      servico    VARCHAR(40) NOT NULL,
+      placa      VARCHAR(8)  NOT NULL,
+      pdf_data   TEXT,
+      dados      JSONB,
+      created_at TIMESTAMPTZ DEFAULT NOW(),
+      PRIMARY KEY (servico, placa)
+    );
+  `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS placafacil_saldo (
       id                INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -12697,10 +12708,32 @@ const NUMERO_ATPVE_V2_SERVICO = 'Número ATPVe'; // nome do serviço no forneced
 // mais completo; na Reemissão da ATPVe roda junto com o v2 para completar os dados.
 const NUMERO_ATPVE_V3_SERVICE_ID = 'numero-atpve-v3';
 const NUMERO_ATPVE_V3_SERVICO = 'Número ATPVe V2';
+// Placa que já saiu (dono, 21/12/2026): por 30 dias devolve o mesmo resultado, sem
+// chamar o fornecedor e sem cobrar ninguém. PDF do fornecedor é guardado como veio;
+// quando ele manda só os dados, guardam-se os dados e o PDF é remontado a cada vez,
+// para sair com a marca de quem pede (parceiro).
+const NUMERO_ATPVE_REUSO_DIAS = 30;
+async function numeroAtpveAnterior(placa, servicoPf, nome) {
+  try {
+    const { rows: [c] } = await pool.query(
+      `SELECT pdf_data, dados FROM atpve_numero_cache
+        WHERE servico=$1 AND placa=$2 AND created_at > NOW() - make_interval(days => $3)`,
+      [servicoPf, placa, NUMERO_ATPVE_REUSO_DIAS]);
+    if (!c) return null;
+    if (c.pdf_data) return Buffer.from(c.pdf_data, 'base64');
+    return await buildDirectDataPdfBuffer({ name: nome }, null, c.dados, { placa });
+  } catch (e) {
+    console.error('[numero-atpve] erro ao ler o resultado anterior:', e.message);
+    return null;
+  }
+}
+
 // opts.servico: nome do serviço no fornecedor (padrão "Número ATPVe"; o v3 usa NUMERO_ATPVE_V3_SERVICO).
 async function consultarNumeroAtpveV2(placa, nomeServico, opts = {}) {
   const nome = nomeServico || 'Numero ATPVe v2';
   const servicoPf = opts.servico || NUMERO_ATPVE_V2_SERVICO;
+  const anterior = await numeroAtpveAnterior(placa, servicoPf, nome);
+  if (anterior) return { pdfBuf: anterior };
   let status = 0, texto = '', json = null;
   try {
     const r = await fetch(PLACAFACIL_CODSEG_URL, {
@@ -12769,6 +12802,11 @@ async function consultarNumeroAtpveV2(placa, nomeServico, opts = {}) {
       return { status: 500, erro: 'Erro ao gerar o PDF do relatório. Nada foi cobrado.' };
     }
   }
+  await pool.query(
+    `INSERT INTO atpve_numero_cache (servico, placa, pdf_data, dados) VALUES ($1,$2,$3,$4)
+     ON CONFLICT (servico, placa) DO UPDATE SET pdf_data=EXCLUDED.pdf_data, dados=EXCLUDED.dados, created_at=NOW()`,
+    [servicoPf, placa, limpo ? null : pdfBuf.toString('base64'), limpo ? JSON.stringify(limpo) : null]
+  ).catch(e => console.error('[numero-atpve] erro ao guardar o resultado:', e.message));
   return { pdfBuf };
 }
 
@@ -13752,7 +13790,9 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       return res.status(403).json({ error: 'A Reemissão da ATPVe Com Comunicação de Venda é paga por PIX no pedido (QR Code ou copia e cola). Faça o pedido pelo painel.' });
   }
 
-  const price = await getUserServicePrice(userId, service);
+  // Numero ATPVe de placa que já saiu: PDF anterior, preço zero.
+  const pdfAnterior = await numeroAtpveDaPlaca(serviceId, params, service.name);
+  const price = pdfAnterior ? 0 : await getUserServicePrice(userId, service);
 
   try {
     const ur = await pool.query(
@@ -14154,19 +14194,21 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
       if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
         return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
 
-      const cons = await consultarNumeroAtpveV2(placa, service.name, ehV3 ? { servico: NUMERO_ATPVE_V3_SERVICO } : {});
+      const cons = pdfAnterior ? { pdfBuf: pdfAnterior }
+        : await consultarNumeroAtpveV2(placa, service.name, ehV3 ? { servico: NUMERO_ATPVE_V3_SERVICO } : {});
       if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
       const { pdfBuf } = cons;
 
+      // Placa repetida (preço zero) não gera débito nem linha no extrato.
       await debitarConsulta(userId, price);
-      const txRow = await pool.query(
+      const txRow = price > 0 ? await pool.query(
         `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
         [userId, price, `Consulta: ${service.name} — ${placa}`]
-      );
+      ) : null;
       const qRow = await pool.query(
         `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, transaction_id, result_type)
          VALUES ($1,$2,$3,$4,'success',$5,$6,'pdf') RETURNING id`,
-        [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
+        [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow?.rows[0].id ?? null]
       );
       const token = crypto.randomBytes(32).toString('hex');
       await pool.query(
@@ -22083,6 +22125,20 @@ async function fecharConsultaPixAguardando(queryId = null) {
 }
 
 // POST /api/consulta-pix — gera o PIX de UMA consulta (QR + copia e cola).
+// PDF já entregue do Numero ATPVe v2/v3 para a placa pedida (null = consulta normal).
+async function numeroAtpveDaPlaca(serviceId, params, nome) {
+  if (serviceId !== NUMERO_ATPVE_V2_SERVICE_ID && serviceId !== NUMERO_ATPVE_V3_SERVICE_ID) return null;
+  const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
+  if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa)) return null;
+  return numeroAtpveAnterior(placa, serviceId === NUMERO_ATPVE_V3_SERVICE_ID ? NUMERO_ATPVE_V3_SERVICO : NUMERO_ATPVE_V2_SERVICO, nome);
+}
+
+// O painel pergunta antes de abrir o pop-up de pagamento: placa repetida sai sem custo.
+app.get('/api/numero-atpve/anterior', requireAuth, async (req, res) => {
+  const pdf = await numeroAtpveDaPlaca(String(req.query.servico || ''), { placa: req.query.placa }, 'Numero ATPVe');
+  res.json({ existe: !!pdf });
+});
+
 app.post('/api/consulta-pix', requireAuth, bloquearApiPagamento, async (req, res) => {
   try {
     const { serviceId, params } = req.body || {};
@@ -22102,6 +22158,9 @@ app.post('/api/consulta-pix', requireAuth, bloquearApiPagamento, async (req, res
     const user = ur.rows[0];
     if (!user?.active) return res.status(403).json({ error: 'Conta bloqueada.' });
     if (user.pos_pago && !soPrePago(service.id)) return res.status(400).json({ error: 'Sua conta é pós-paga: as consultas entram na fatura.' });
+
+    if (await numeroAtpveDaPlaca(serviceId, params, service.name))
+      return res.status(409).json({ error: 'Essa placa já foi consultada e sai sem custo: atualize a página e consulte de novo.' });
 
     const valor = Math.round((await valorConsultaPix(user.id, service, params)) * 100) / 100;
     if (!(valor > 0)) return res.status(400).json({ error: 'Não foi possível calcular o valor desta consulta. Confira os dados (UF) e tente de novo.' });
