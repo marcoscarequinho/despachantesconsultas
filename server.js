@@ -4026,7 +4026,7 @@ app.delete('/api/reseller/consultas/:serviceId', requireAuth, requireReseller, a
 });
 
 // ── Domínio próprio do parceiro ──────────────────────────────────────────────
-// O parceiro sugere até 5 domínios .com.br e paga R$ 200,00 por PIX — taxa
+// O parceiro sugere até 5 domínios (qualquer extensão) e paga R$ 200,00 por PIX — taxa
 // ANUAL (regra do dono, 25/10/2026): cada pagamento vale 12 meses. O valor
 // não é só o domínio: inclui a taxa de administração do serviço, e toda tela
 // e mensagem diz isso (pedido do dono). A baixa
@@ -4053,14 +4053,24 @@ function normalizarDominio(v) {
   if (d.startsWith('www.')) d = d.slice(4);
   return d;
 }
-// Só .com.br (regra do dono, 25/10/2026). Desde 19/12/2026 aceita também
-// subdomínio (loja.meudominio.com.br, até 4 níveis antes do .com.br). O domínio
-// da própria MC — e qualquer subdomínio dele — fica de fora: ele segue como
-// sempre foi no projeto da Vercel, e o "Ativo" de parceiro
-// (adicionarDominioVercel) nunca pode mexer nele.
-const DOMINIO_RE = /^(?!(?:[a-z0-9-]+\.)*despachantesconsultas\.com\.br$)(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?|xn--[a-z0-9-]{1,59})\.){1,4}com\.br$/;
-// "meusite.com.br" tem 3 partes; mais que isso é subdomínio.
-const ehSubdominio = d => String(d).split('.').length > 3;
+// Qualquer extensão (dono, 21/12/2026; até então só .com.br), pelo mesmo valor
+// anual, inclusive as que custam mais para registrar. Aceita também subdomínio
+// (loja.meudominio.com, até 5 níveis antes da extensão). Ficam de fora o domínio
+// da própria MC (e subdomínios), que o "Ativo" de parceiro
+// (adicionarDominioVercel) nunca pode mexer, e *.vercel.app.
+const DOMINIO_RE = /^(?!(?:[a-z0-9-]+\.)*(?:despachantesconsultas\.com\.br|mcdetranrj\.com|vercel\.app)$)(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?|xn--[a-z0-9-]{1,59})\.){1,6}(?:[a-z]{2,24}|xn--[a-z0-9-]{1,59})$/;
+// Quantas partes tem a extensão: 2 em "com.br", "adv.br" (todo .br é
+// categoria.br), "com.ar", "co.uk"; 1 em "com", "net", "store", "io".
+function partesDaExtensao(d) {
+  const p = String(d).split('.');
+  const pais = p[p.length - 1];
+  if (pais === 'br') return 2;
+  return pais.length === 2 && ['com', 'net', 'org', 'co', 'gov', 'edu'].includes(p[p.length - 2]) ? 2 : 1;
+}
+// "com.br" sozinho passa na forma, mas é só a extensão: falta o nome.
+const dominioValido = d => DOMINIO_RE.test(d) && d.split('.').length > partesDaExtensao(d);
+// Mais que "nome + extensão" é subdomínio.
+const ehSubdominio = d => String(d).split('.').length > partesDaExtensao(d) + 1;
 
 // Renovação liberada a partir de DOMINIO_RENOVAR_DIAS_ANTES do vencimento (e
 // depois de vencido); antes disso o botão não aparece.
@@ -4179,8 +4189,8 @@ app.post('/api/reseller/dominio/pix', requireAuth, requireReseller, bloquearApiP
       if (!opcoes.length) return res.status(400).json({ error: 'Informe pelo menos um domínio.' });
       if (opcoes.length > DOMINIO_PROPRIO_MAX_OPCOES)
         return res.status(400).json({ error: `Informe no máximo ${DOMINIO_PROPRIO_MAX_OPCOES} opções de domínio.` });
-      const invalida = opcoes.find(d => !DOMINIO_RE.test(d));
-      if (invalida) return res.status(400).json({ error: `Domínio inválido: "${invalida}". Só aceitamos domínio .com.br, no formato meusite.com.br.` });
+      const invalida = opcoes.find(d => !dominioValido(d));
+      if (invalida) return res.status(400).json({ error: `Domínio inválido: "${invalida}". Use o formato meusite.com.br ou meusite.com.` });
     }
 
     res.json(await criarPixDominio(user, { opcoes, renovacao }));
@@ -4844,7 +4854,7 @@ async function adicionarDominioVercel(dominio) {
     const ips = (cfg.dados.recommendedIPv4 || []).find(r => r.rank === 1)?.value || ['76.76.21.21'];
     const cname = String((cfg.dados.recommendedCNAME || []).find(r => r.rank === 1)?.value || 'cname.vercel-dns.com').replace(/\.$/, '');
     if (ehSubdominio(dominio)) {
-      const rotulo = dominio.split('.').slice(0, -3).join('.');
+      const rotulo = dominio.split('.').slice(0, -(partesDaExtensao(dominio) + 1)).join('.');
       pendente.push(`o DNS ainda não aponta para a Vercel — CNAME ${rotulo} → ${cname}, e apague qualquer outro A/AAAA/CNAME desse nome`);
     } else {
       pendente.push(`o DNS ainda não aponta para a Vercel — no ClouDNS: ${ips.map(ip => `A @ → ${ip}`).join(' e ')}, CNAME www → ${cname}, e apague qualquer outro A/AAAA ou redirecionamento do @ e do www`);
@@ -4869,7 +4879,7 @@ app.post('/api/admin/revendedores/:id/liberar-dominio', requireAuth, requireSupe
     if (liberar && u.rows[0].phone) {
       const base = WEBHOOK_BASE_URL || 'https://www.despachantesconsultas.com.br';      whatsapp = !!(await sendWhatsApp(u.rows[0].phone,
         `🔗 *Seu domínio próprio já pode ser pedido!*\n\nSua conta de parceiro está configurada. Agora:\n` +
-        `1. Pesquise no registro.br (https://registro.br) o nome que você quer, terminado em .com.br — *só veja se está disponível, não registre*.\n` +
+        `1. Pesquise no registro.br (https://registro.br) o nome que você quer (.com, .net e outras extensões fora do .br: em um site de registro de domínios) — *só veja se está disponível, não registre*.\n` +
         `2. Acesse o link abaixo, entre com seu e-mail e senha, abra "Domínio Próprio" no menu, informe até ${DOMINIO_PROPRIO_MAX_OPCOES} opções disponíveis e pague a anuidade de ${fmtMoneyBRL(DOMINIO_PROPRIO_VALOR)} (domínio + taxa de administração do serviço, por 12 meses).\n\n` +
         `${base}/painel/revendedor\n\nDepois do pagamento, o seu domínio fica ativo em até ${DOMINIO_PROPRIO_PRAZO_HORAS} horas.`,
         { marca: false }
@@ -4889,8 +4899,8 @@ app.put('/api/admin/revendedores/:id/dominio', requireAuth, requireSuperAdmin, a
   const status = String(req.body?.status || '');
   if (!DOMINIO_STATUS.includes(status)) return res.status(400).json({ error: 'Situação inválida.' });
   const dominio = normalizarDominio(req.body?.dominio);
-  if (status === 'ATIVO' && !DOMINIO_RE.test(dominio))
-    return res.status(400).json({ error: 'Informe o domínio configurado, terminado em .com.br (ex.: meusite.com.br), para ativar.' });
+  if (status === 'ATIVO' && !dominioValido(dominio))
+    return res.status(400).json({ error: 'Informe o domínio configurado (ex.: meusite.com.br ou meusite.com), para ativar.' });
   const observacao = String(req.body?.observacao || '').trim().slice(0, 500) || null;
   try {
     const u = await pool.query(`SELECT id, name, phone FROM users WHERE id=$1 AND role='reseller'`, [req.params.id]);
@@ -4959,8 +4969,8 @@ app.post('/api/admin/revendedores/:id/dominio/pix', requireAuth, requireSuperAdm
     let opcoes = null;
     if (!renovacao) {
       const dominio = normalizarDominio(req.body?.dominio);
-      if (dominio && !DOMINIO_RE.test(dominio))
-        return res.status(400).json({ error: `Domínio inválido: "${dominio}". Só .com.br, no formato meusite.com.br.` });
+      if (dominio && !dominioValido(dominio))
+        return res.status(400).json({ error: `Domínio inválido: "${dominio}". Use o formato meusite.com.br ou meusite.com.` });
       opcoes = [...new Set([dominio, ...((atual && atual.opcoes) || [])].filter(Boolean))].slice(0, DOMINIO_PROPRIO_MAX_OPCOES);
       if (!opcoes.length) return res.status(400).json({ error: 'Informe o domínio antes de gerar a cobrança.' });
     }

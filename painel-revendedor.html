@@ -518,7 +518,7 @@
       <div id="dom-aguarda" class="hidden card bg-amber-50 border border-amber-200 text-sm text-amber-900">
         <div class="font-semibold">⏳ Estamos configurando a sua conta de parceiro</div>
         <p class="mt-1">Assim que terminarmos, você recebe um aviso no WhatsApp e este formulário é liberado: você informa o domínio que
-          quer (já conferido no <a href="https://registro.br/" target="_blank" rel="noopener" class="font-semibold text-blue-700 underline">registro.br</a>)
+          quer (já conferido no <a href="https://registro.br/" target="_blank" rel="noopener" class="font-semibold text-blue-700 underline">registro.br</a> ou, se não for .br, em um site de registro de domínios)
           e paga a anuidade. Enquanto isso, já pode pesquisar nomes disponíveis por lá — <strong>sem registrar</strong>.</p>
       </div>
       <div class="card bg-blue-50 border border-blue-200 text-sm text-blue-900">
@@ -537,15 +537,15 @@
             <div class="font-semibold">🔎 Antes, veja se o domínio está disponível</div>
             <p class="mt-1">Pesquise o nome que você quer no
               <a href="https://registro.br/" target="_blank" rel="noopener" class="font-semibold text-blue-700 underline">registro.br</a>
-              e anote só os que aparecerem como <strong>disponíveis</strong>.
-              <strong>Não registre o domínio por lá</strong> — queremos saber apenas se ele está livre. O registro e toda a
+              (para .com, .net e outras extensões fora do .br, use um site de registro de domínios) e anote só os que aparecerem como <strong>disponíveis</strong>.
+              <strong>Não registre o domínio</strong> — queremos saber apenas se ele está livre. O registro e toda a
               configuração são feitos pela MC Despachadoria depois do pagamento.</p>
           </div>
           <div>
             <label class="block text-sm font-semibold text-gray-700 mb-1">Opções de domínio (até 5, uma por linha, em ordem de preferência)</label>
             <textarea id="dom-opcoes" rows="5" class="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm font-mono"
               placeholder="suaempresa.com.br&#10;suaempresaconsultas.com.br"></textarea>
-            <p class="text-xs text-gray-400 mt-1">Só domínios terminados em <strong>.com.br</strong>; pode ser subdomínio (ex.: <span class="font-mono">loja.suaempresa.com.br</span>). Se a primeira opção não estiver disponível, usamos a próxima.</p>
+            <p class="text-xs text-gray-400 mt-1">Vale <strong>qualquer extensão</strong> (.com.br, .com, .net…); pode ser subdomínio (ex.: <span class="font-mono">loja.suaempresa.com.br</span>). Se a primeira opção não estiver disponível, usamos a próxima.</p>
           </div>
           <div id="dom-erro" class="hidden bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm"></div>
           <button id="dom-btn" onclick="aderirDominio()" class="btn-primary">🔗 Aderir Domínio Próprio</button>
@@ -1363,8 +1363,6 @@ async function aderirDominio() {
   erroDominio('');
   if (!opcoes.length) { erroDominio('Informe pelo menos uma opção de domínio.'); return; }
   if (opcoes.length > 5) { erroDominio('Informe no máximo 5 opções.'); return; }
-  const ruim = opcoes.find(o => !/\.com\.br\/?$/i.test(o.replace(/^https?:\/\//i, '')));
-  if (ruim) { erroDominio(`"${ruim}" não termina em .com.br. Só aceitamos domínio .com.br.`); return; }
   await gerarPixDominio({ opcoes });
 }
 
