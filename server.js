@@ -1785,7 +1785,7 @@ const SERVICES = [
   // Backup da CRLV 2 Rio Reemissão (acima): quando o portal estiver fora do ar, o
   // cliente usa esta em vez de esperar. Fonte: Vistocar (apiclient/crlv-rj, ver
   // VISTOCAR_ENDPOINTS), só placa, PDF pronto na hora.
-  { id:'crlv-rio-reemissao-v2', name:'CRLV Rio Reemissão v2', group:'CRLV-e Rio de Janeiro', basePrice:65.00, noMarkup:true, inputType:'placa', icon:'📄', uf:'rj' },
+  { id:'crlv-rio-reemissao-v2', name:'CRLV Rio Emissão e Reemissão v2', group:'CRLV-e Rio de Janeiro', basePrice:35.00, noMarkup:true, inputType:'placa', icon:'📄', uf:'rj' },
   // ── CRLV-e Digital (instantâneo) ──
   { id:'consultar-crlv-ac', name:'CRLV-e Acre (AC)',               group:'CRLV-e Digital', basePrice:20.00, inputType:'placa_renavam_cpf', icon:'📄' },
   { id:'consultar-crlv-ap', name:'CRLV-e Amapá (AP)',              group:'CRLV-e Digital', basePrice:10.00, inputType:'placa_renavam_cpf', icon:'📄' },
