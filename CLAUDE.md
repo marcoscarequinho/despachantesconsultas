@@ -473,6 +473,10 @@ Vitrine que reúne num lugar só os CRLV-e que **não saem na hora** (DF, ES, PB
 
 **Placa repetida no Numero ATPVe v2/v3** (21/12/2026, dono): resultado que saiu vale por 30 dias (`atpve_numero_cache`, por serviço do fornecedor + placa, lido dentro de `consultarNumeroAtpveV2`, então a Reemissão da ATPVe também não chama de novo) e **ninguém paga** a repetição, nem outro cliente: sem débito nem transação, consulta gravada com R$ 0,00 (a Reemissão continua cobrando o preço dela). PDF do fornecedor é guardado como veio; dados soltos são guardados e o PDF remontado (marca do parceiro). O painel pergunta `GET /api/numero-atpve/anterior` antes do pop-up de pagamento e `/api/consulta-pix` recusa placa repetida. Vale só para o que saiu depois da entrada.
 
+### Comunicação de venda no relatório do Portal SENATRAN (22/12/2026)
+
+O PDF do "Sim" (`senatranComunicadoPdf`) traz só os sete campos pedidos pelo dono: placa, renavam, CPF/CNPJ do proprietário, data da venda, data do registro, CPF/CNPJ e nome do comprador. A v3 da Placa Fácil é a 1ª fonte (única com a data do registro); o nome, quando ela não traz, sai do CPF pela Localização V3 da Datacube; a despbrasil é a reserva (no cache volta só o PDF, lido por `senatranOcorrenciasDoPdf`). Conferido com a LKS4B44.
+
 ### CSV Completa (API Brasil, 21/12/2026)
 
 `csv-completa` (grupo "Débitos e Documentação", **R$ 14,00 fixo**, só placa; custo R$ 4,00): `POST https://gateway.apibrasil.io/api/v2/consulta/veiculos/credits { tipo:"csv-renainf-renajud-bin-proprietario", placa }`, `Authorization: Bearer APIBRASIL_TOKEN` (só variável de ambiente; repositório público). `homolog:true` responde de base fixa e não cobra. Erro pode vir com HTTP 200 (`error`). Docs em `doc.apibrasil.io`. O PDF é montado do JSON (`consultarCsvCompleta` + `buildDirectDataPdfBuffer`); o link de PDF deles não é usado e o código de segurança do CRV é removido; laudo CSV anexado na resposta (`pdf_file`/`image_file` em base64, **ainda não visto preenchido**) entra como páginas no fim. Só cobra com veículo e bloco do CSV; 401/402/403 avisam o `ADMIN_PHONE`.

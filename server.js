@@ -12420,38 +12420,145 @@ async function senatranCodigoSeguranca(placa) {
   }
 }
 
-// "Consulta do Comunicação de Venda v2" (comunicado_venda da despbrasil, R$ 4,50
-// de custo): o PDF dela é o destino do "Sim" de "Existe comunicação de venda
-// ativa?". Só é chamada quando o indicador é Sim. Placa já consultada volta do
-// cache deles só com o PDF — aqui o PDF é tudo que interessa. null se falhar.
-async function senatranComunicadoPdf(placa) {
-  // 1ª fonte: v3 da Placa Fácil (R$ 0,60, JSON → PDF montado aqui).
+// PDF do link "Sim" de "Existe comunicação de venda ativa?" (dono, 22/12/2026):
+// só os sete campos da tela "Consulta Comunicação de Venda", rótulo à esquerda
+// e valor à direita. 1ª fonte: v3 da Placa Fácil (R$ 0,60, a única com a data do
+// registro). Ela pode vir sem o nome do comprador: aí ele sai do CPF, na
+// Localização V3 da Datacube. Reserva: comunicado_venda da despbrasil (R$ 4,50).
+// Só é chamada quando o indicador é Sim. null se nada saiu.
+async function senatranComunicadoPdf(placa, dados) {
+  const campos = { placa, renavam: dados.renavam, docProprietario: dados.documento };
   try {
     const c = await consultarServicoPlacaFacil(COMUNICACAO_VENDA_V3_SERVICO, placa, 'Consulta do Portal SENATRAN (comunicação de venda)', j => Array.isArray(j.ocorrencias), 'placa', PLACAFACIL_CODSEG_URL);
-    if (c.json) return await buildComunicacaoVendaWhatsPdfBuffer({ name: 'Consulta do Comunicação de Venda v3' }, placa, c.json);
+    const o = c.json && senatranOcorrenciaAtiva(c.json.ocorrencias.map(x => ({
+      dataVenda: x.data_venda || x.data_venda_iso, dataRegistro: x.data_registro || x.data_registro_iso,
+      situacao: x.indicador_situacao_descricao, docComprador: x.numero_documento_comprador, nomeComprador: x.nome_comprador,
+    })));
+    if (o) Object.assign(campos, o);
   } catch (e) {
     console.error(`[senatran] Comunicação de Venda v3 falhou (placa ${placa}):`, e.message);
   }
-  // Reserva: v2 da despbrasil (R$ 4,50).
+  if (campos.docComprador && !campos.nomeComprador) campos.nomeComprador = await senatranNomePorCpf(campos.docComprador);
+  // Sem comunicação na v3, ou sem o nome (comprador CNPJ, Datacube fora): despbrasil.
+  if (!campos.docComprador || !campos.nomeComprador) {
+    try {
+      const r = await fetch(DESPBRASIL_BASE_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', chaveAcesso: DESPBRASIL_KEY },
+        body: JSON.stringify({ servico: 'comunicado_venda', placa }),
+        signal: AbortSignal.timeout(90000),
+      });
+      const j = await r.json().catch(() => null);
+      if (!r.ok || !j?.sucesso) throw new Error(`HTTP ${r.status} — ${JSON.stringify(j?.erro || j?.mensagem || j).slice(0, 200)}`);
+      let ocorrencias = j.dados?.ocorrencias, pdfDeles = null;
+      // Placa já consultada volta do cache deles sem "dados", só com o PDF.
+      if (!j.dados) {
+        let buf = j.pdf_base64 ? Buffer.from(j.pdf_base64, 'base64') : null;
+        if ((!buf || buf.slice(0, 4).toString('latin1') !== '%PDF') && typeof j.arquivo_url === 'string' && /^https:\/\//i.test(j.arquivo_url)) {
+          const p = await fetch(j.arquivo_url, { signal: AbortSignal.timeout(30000) });
+          if (p.ok) buf = Buffer.from(await p.arrayBuffer());
+        }
+        if (buf && buf.slice(0, 4).toString('latin1') === '%PDF') {
+          pdfDeles = buf;
+          ocorrencias = senatranOcorrenciasDoPdf((await pdfParseTolerante(buf)).text);
+        }
+      }
+      const o = senatranOcorrenciaAtiva(ocorrencias || []);
+      // A data do registro da v3 só vale para a mesma venda.
+      const mesmaVenda = o && (!campos.docComprador || String(o.docComprador || '').replace(/\D/g, '') === String(campos.docComprador).replace(/\D/g, ''));
+      if (mesmaVenda) for (const [k, v] of Object.entries(o)) if (v && !campos[k]) campos[k] = v;
+      if (!campos.docProprietario) campos.docProprietario = j.dados?.vendedor?.documento;
+      // Nada legível: entrega o PDF deles, para o "Sim" não ficar sem destino.
+      if (!campos.docComprador && pdfDeles) return pdfDeles;
+    } catch (e) {
+      console.error(`[senatran] Comunicação de Venda (despbrasil) falhou (placa ${placa}):`, e.message);
+    }
+  }
+  if (!campos.docComprador && !campos.dataVenda) return null;
+  return buildSenatranComunicadoPdfBuffer(campos);
+}
+
+// Vale a ocorrência "Ativo"; sem ela, a de venda mais recente.
+function senatranOcorrenciaAtiva(lista) {
+  const ordem = d => /^\d{2}\/\d{2}\/\d{4}/.test(String(d || '')) ? String(d).slice(0, 10).split('/').reverse().join('-') : String(d || '').slice(0, 10);
+  const oc = (Array.isArray(lista) ? lista : []).filter(Boolean).sort((a, b) => ordem(b.dataVenda).localeCompare(ordem(a.dataVenda)));
+  return oc.find(o => /^ativ/i.test(String(o.situacao || ''))) || oc[0] || null;
+}
+
+// Texto do PDF em cache da despbrasil (LKS4B44, 22/12/2026): rótulo colado no
+// valor — "COMPRADOR / NOME<nome>CPF<doc>", "DATA DA VENDA<data>".
+function senatranOcorrenciasDoPdf(text) {
+  const t = String(text || '');
+  const comprador = /\nCOMPRADOR\s*\nNOME\s*([\s\S]+?)\s*(?:CPF(?: \/ CNPJ)?|CNPJ)\s*([\d./-]{11,18})/.exec(t);
+  return t.split(/COMUNICA[ÇC][ÃA]O\s+\d+\s+DE\s+\d+/i).slice(1).map((b, i) => ({
+    dataVenda: (/DATA DA VENDA\s*(\d{2}\/\d{2}\/\d{4})/i.exec(b) || [])[1],
+    situacao: (/SITUA[ÇC][ÃA]O\s*(Ativo|Inativo)/i.exec(b) || [])[1],
+    // O bloco "COMPRADOR" é um só, o da 1ª comunicação.
+    nomeComprador: i === 0 ? comprador?.[1].replace(/\s+/g, ' ') : undefined,
+    docComprador: i === 0 ? comprador?.[2] : undefined,
+  }));
+}
+
+async function senatranNomePorCpf(documento) {
+  const cpf = String(documento || '').replace(/\D/g, '');
+  if (cpf.length !== 11) return '';
   try {
-    const r = await fetch(DESPBRASIL_BASE_URL, {
+    const r = await fetch(`${DATACUBE_API_URL}/pessoas/localizacao_v3`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', chaveAcesso: DESPBRASIL_KEY },
-      body: JSON.stringify({ servico: 'comunicado_venda', placa }),
-      signal: AbortSignal.timeout(90000),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ auth_token: DATACUBE_TOKEN, cpf }).toString(),
+      signal: AbortSignal.timeout(20000),
     });
     const j = await r.json().catch(() => null);
-    if (!r.ok || !j?.sucesso) throw new Error(`HTTP ${r.status} — ${JSON.stringify(j?.erro || j?.mensagem || j).slice(0, 200)}`);
-    let buf = j.pdf_base64 ? Buffer.from(j.pdf_base64, 'base64') : null;
-    if ((!buf || buf.slice(0, 4).toString('latin1') !== '%PDF') && typeof j.arquivo_url === 'string' && /^https:\/\//i.test(j.arquivo_url)) {
-      const p = await fetch(j.arquivo_url, { signal: AbortSignal.timeout(30000) });
-      if (p.ok) buf = Buffer.from(await p.arrayBuffer());
-    }
-    return buf && buf.slice(0, 4).toString('latin1') === '%PDF' ? buf : null;
+    if (!r.ok || !j?.status) throw new Error(`HTTP ${r.status}`);
+    const res = Array.isArray(j.result) ? j.result[0] : j.result;
+    return String(res?.historicos?.nomes?.[0] || '').trim();
   } catch (e) {
-    console.error(`[senatran] Comunicação de Venda v2 falhou (placa ${placa}):`, e.message);
-    return null;
+    console.error('[senatran] Nome do comprador (Localização CPF V3) falhou:', e.message);
+    return '';
   }
+}
+
+function buildSenatranComunicadoPdfBuffer(c) {
+  return new Promise((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({ size: 'A4', margin: 60 });
+      const chunks = [];
+      doc.on('data', x => chunks.push(x));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+      const data = v => {
+        const s = String(v || '');
+        if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10).split('-').reverse().join('/');
+        return /^\d{2}\/\d{2}\/\d{4}/.test(s) ? s.slice(0, 10) : '';
+      };
+      const x = 60, largura = doc.page.width - 120, xValor = x + 215;
+      doc.font('Helvetica-Bold').fontSize(21).fillColor('#333333').text('Consulta Comunicação de Venda', x, 70, { width: largura });
+      let y = 130;
+      for (const [rotulo, valor] of [
+        ['Placa:', c.placa],
+        ['Código RENAVAM:', c.renavam],
+        ['CPF/CNPJ do Proprietário:', senatranFmtDoc(c.docProprietario)],
+        ['Data da Venda:', data(c.dataVenda)],
+        ['Data do Registro da Comunicação de Venda:', data(c.dataRegistro)],
+        ['CPF/CNPJ do Comprador:', senatranFmtDoc(c.docComprador)],
+        ['Nome do Comprador:', String(c.nomeComprador || '').toUpperCase()],
+      ]) {
+        const v = valor || 'Não informado';
+        doc.font('Helvetica').fontSize(12);
+        const h = Math.max(doc.heightOfString(rotulo, { width: 190 }), doc.heightOfString(v, { width: largura - 215 }));
+        doc.fillColor('#555555').text(rotulo, x, y, { width: 190 });
+        doc.fillColor('#111111').text(v, xValor, y, { width: largura - 215 });
+        y += h + 12;
+        doc.moveTo(x, y).lineTo(x + largura, y).lineWidth(0.7).dash(1, { space: 2 }).strokeColor('#999999').stroke().undash();
+        y += 16;
+      }
+      const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+      doc.font('Helvetica').fontSize(8).fillColor('#777777')
+        .text(`Consulta realizada em ${agora} por MC Despachadoria Consultas. Não é documento oficial do SENATRAN e não serve como certidão: os dados vêm de bases consultadas pela plataforma.`, x, y + 20, { width: largura });
+      doc.end();
+    } catch (e) { reject(e); }
+  });
 }
 
 function senatranFmtDoc(d) {
@@ -12686,10 +12793,10 @@ async function senatranConsultar(placa) {
   if (!dados.renavam && !dados.nome)
     return { status: 422, erro: 'Placa sem dados nas bases consultadas. Nada foi cobrado.' };
   // Comunicação de venda ativa: o "Sim" vira link para o PDF da Consulta do
-  // Comunicação de Venda v2 (guardado no pdf_cache pelo chamador, com este token).
+  // Comunicação de Venda (guardado no pdf_cache pelo chamador, com este token).
   let comunicadoPdf = null, comunicadoToken = null;
   if (dados.comunicacao === 'Sim') {
-    comunicadoPdf = await senatranComunicadoPdf(placa);
+    comunicadoPdf = await senatranComunicadoPdf(placa, dados);
     if (comunicadoPdf) comunicadoToken = crypto.randomBytes(32).toString('hex');
   }
   const enderecos = await senatranEnderecos(dados.documento);
