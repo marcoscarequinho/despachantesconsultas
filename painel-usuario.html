@@ -6517,14 +6517,17 @@ async function submitQuery(e) {
   // Consultas cobertas pelo "Pague apenas esta consulta": pop-up com as três
   // saídas (saldo / recarga PIX / pagar só esta). Só a escolha "saldo" segue o
   // fluxo de sempre; "pix" gera o QR e roda a consulta depois do pagamento.
-  // Numero ATPVe de placa já consultada sai sem custo: não abre o pop-up de pagamento.
+  // Consulta repetida em 30 dias sai sem custo: não abre o pop-up de pagamento.
   let semCusto = false;
-  if (['numero-atpve-v2', 'numero-atpve-v3'].includes(selectedSvc.id)) {
+  if (selectedSvc.pagaPorConsulta && !editingComunicacaoVendaQueryId) {
     try {
-      const r = await fetch(`/api/numero-atpve/anterior?servico=${selectedSvc.id}&placa=${encodeURIComponent(params.placa || '')}`);
+      const r = await fetch('/api/consulta/anterior', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ serviceId: selectedSvc.id, params }),
+      });
       semCusto = !!(await r.json()).existe;
     } catch {}
-    if (semCusto) toast('Placa já consultada: PDF sem custo.');
+    if (semCusto) toast('Consulta já feita nos últimos 30 dias: sem custo.');
   }
 
   if (!semCusto && selectedSvc.pagaPorConsulta && !(selectedSvc.pagaPorConsultaSemUf || []).includes(String(params.uf || '').toUpperCase()) && !editingComunicacaoVendaQueryId) {

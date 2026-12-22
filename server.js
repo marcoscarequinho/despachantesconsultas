@@ -14,6 +14,7 @@ const pdfParse = require('pdf-parse');
 const { PDFDocument: PDFLibDocument, StandardFonts: PDFLibStandardFonts, rgb } = require('pdf-lib');
 const recursoMulta = require('./recurso-multa');
 const contratoSocial = require('./contrato-social');
+const { criarConsultaCache, guardavel } = require('./consulta-cache');
 const arrendamentoVeicular = require('./arrendamento-veicular');
 
 const app = express();
@@ -2709,6 +2710,9 @@ async function initDB() {
       PRIMARY KEY (servico, placa)
     );
   `);
+  // Também guarda o chassi (Chassi Serpro), 17 caracteres.
+  await pool.query(`ALTER TABLE atpve_numero_cache ALTER COLUMN placa TYPE VARCHAR(20);`);
+  await consultaCache.criarTabela();
   await pool.query(`
     CREATE TABLE IF NOT EXISTS placafacil_saldo (
       id                INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -12280,6 +12284,8 @@ function acharCodigoSegurancaCrv(obj, prof = 0) {
 // mensagem para o cliente e o HTTP a responder; nada aqui cobra.
 async function consultarCodigoSegurancaPlacaFacil(placa, nomeServico) {
   const nome = nomeServico || 'Código Segurança CRV v2';
+  const anterior = await lerPlacaFacil(PLACAFACIL_SERVICO_CODSEG, placa);
+  if (anterior?.pdf_data) return { codigo: anterior.dados?.codigo, pdfBuf: Buffer.from(anterior.pdf_data, 'base64') };
   let status = 0, texto = '', json = null;
   try {
     const r = await fetch(PLACAFACIL_CODSEG_URL, {
@@ -12360,6 +12366,7 @@ async function consultarCodigoSegurancaPlacaFacil(placa, nomeServico) {
       return { status: 500, erro: 'Erro ao gerar o PDF do relatório. Nada foi cobrado.' };
     }
   }
+  await guardarPlacaFacil(PLACAFACIL_SERVICO_CODSEG, placa, pdfBuf, { codigo });
   return { codigo, pdfBuf };
 }
 
@@ -12837,6 +12844,32 @@ async function numeroAtpveAnterior(placa, servicoPf, nome) {
   }
 }
 
+// Cache por fornecedor das outras chamadas à Placa Fácil (mesma tabela e prazo):
+// cobre as chamadas internas de consultas compostas (Portal SENATRAN, ATPVe).
+async function lerPlacaFacil(servico, chave) {
+  try {
+    const { rows: [c] } = await pool.query(
+      `SELECT pdf_data, dados FROM atpve_numero_cache
+        WHERE servico=$1 AND placa=$2 AND created_at > NOW() - make_interval(days => $3)`,
+      [servico, chave, NUMERO_ATPVE_REUSO_DIAS]);
+    return c || null;
+  } catch (e) {
+    console.error('[placafacil] erro ao ler o resultado anterior:', e.message);
+    return null;
+  }
+}
+async function guardarPlacaFacil(servico, chave, pdfBuf, dados) {
+  await pool.query(
+    `INSERT INTO atpve_numero_cache (servico, placa, pdf_data, dados) VALUES ($1,$2,$3,$4)
+     ON CONFLICT (servico, placa) DO UPDATE SET pdf_data=EXCLUDED.pdf_data, dados=EXCLUDED.dados, created_at=NOW()`,
+    [servico, chave, pdfBuf ? pdfBuf.toString('base64') : null, dados ? JSON.stringify(dados) : null]
+  ).catch(e => console.error('[placafacil] erro ao guardar o resultado:', e.message));
+}
+// Resposta que o fornecedor conta como resultado, mas que nós recusamos: não guarda.
+const placaFacilGuardavel = (servico, j) =>
+  !(servico === 'placa_serpro_debitos' && j.debitos?.ok !== true) &&
+  !(servico === 'ocorrencias_senatran' && !j.ocorrencias?.length && /nenhum ve[ií]culo/i.test(String(j.message || '')));
+
 // opts.servico: nome do serviço no fornecedor (padrão "Número ATPVe"; o v3 usa NUMERO_ATPVE_V3_SERVICO).
 async function consultarNumeroAtpveV2(placa, nomeServico, opts = {}) {
   const nome = nomeServico || 'Numero ATPVe v2';
@@ -12931,6 +12964,8 @@ const CRLV_RJ_PLACAFACIL_SERVICO = 'Crlv RJ remissao';
 async function consultarCrlvRjPlacaFacil(placa, nomeServico, opts = {}) {
   const nome = nomeServico || 'CRLV 2 Rio Reemissão';
   const servicoPf = opts.servico || CRLV_RJ_PLACAFACIL_SERVICO;
+  const anterior = await lerPlacaFacil(servicoPf, placa);
+  if (anterior?.pdf_data) return { pdfBuf: Buffer.from(anterior.pdf_data, 'base64') };
   let status = 0, texto = '', json = null, buf = null;
   try {
     const r = await fetch(PLACAFACIL_CODSEG_URL, {
@@ -12966,7 +13001,10 @@ async function consultarCrlvRjPlacaFacil(placa, nomeServico, opts = {}) {
     if (pdfBuf && pdfBuf.slice(0, 4).toString('latin1') !== '%PDF') pdfBuf = null;
   }
   await registrarPlacaFacil({ status, json, texto, sucesso: !!pdfBuf, placa, origem: nome, servico: servicoPf });
-  if (pdfBuf) return { pdfBuf };
+  if (pdfBuf) {
+    await guardarPlacaFacil(servicoPf, placa, pdfBuf, null);
+    return { pdfBuf };
+  }
   console.error(`[crlv-rj-placafacil] sem resultado: HTTP ${status} ${texto.slice(0, 400)}`);
   if (!json || [401, 402, 403].includes(status)) {
     if ([401, 403].includes(status) && ADMIN_PHONE && Date.now() - placaFacilAvisoEm > 3600 * 1000) {
@@ -12999,6 +13037,8 @@ const RENAINF_SERVICE_ID = 'renainf-multas-whats';
 
 async function consultarServicoPlacaFacil(servico, placa, nomeServico, resultadoOk, campoEntrada = 'placa', urlBase = PLACAFACIL_BASE_URL) {
   const nome = nomeServico || servico;
+  const anterior = await lerPlacaFacil(servico, placa);
+  if (anterior?.dados) return { json: anterior.dados };
   let status = 0, texto = '', json = null;
   try {
     const r = await fetch(urlBase, {
@@ -13017,7 +13057,10 @@ async function consultarServicoPlacaFacil(servico, placa, nomeServico, resultado
   }
   const ok = !!json && status < 400 && json.ok !== false && json.success !== false && !(typeof json.error === 'string') && !!resultadoOk(json);
   await registrarPlacaFacil({ status, json, texto, sucesso: ok, placa, origem: nome, servico });
-  if (ok) return { json };
+  if (ok) {
+    if (placaFacilGuardavel(servico, json)) await guardarPlacaFacil(servico, placa, null, json);
+    return { json };
+  }
   console.error(`[placafacil] ${servico} sem resultado: HTTP ${status} ${texto.slice(0, 400)}`);
   // Placa que a base não tem (Serpro responde 502 com "veículo não encontrado"): é resposta, não falha.
   if (json && /n[ãa]o encontrad|n[ãa]o localizad|n[ãa]o foi poss[ií]vel obter renavam/i.test(String(json.error || json.erro || ''))) {
@@ -13801,6 +13844,51 @@ async function registrarFalhaNova(userId, serviceId, params, motivo) {
   return q.rows[0].id;
 }
 
+// Consulta repetida em 30 dias: ver consulta-cache.js.
+const consultaCache = criarConsultaCache({ pool, marcaDoUsuario: marcaDoUsuarioCache });
+const SEM_CACHE_CENTRAL = [NUMERO_ATPVE_V2_SERVICE_ID, NUMERO_ATPVE_V3_SERVICE_ID,
+  ...(ATPVE_AGENDADA_ATIVA ? [ATPVE_AGENDADA_SERVICE_ID] : [])];
+const podeGuardarConsulta = serviceId => guardavel(SERVICES.find(s => s.id === serviceId), SEM_CACHE_CENTRAL);
+
+// Entrega o resultado guardado, se houver e este cliente puder receber. false =
+// segue o fluxo normal (que recusa o que tiver de recusar).
+async function entregarConsultaRepetida(userId, serviceId, params, res, service) {
+  if (!guardavel(service, SEM_CACHE_CENTRAL)) return false;
+  if ((service.soWhats || service.soWhatsAviso) && !noContextoWhats()) return false;
+  const achado = await consultaCache.buscar(userId, serviceId, params);
+  if (!achado) return false;
+  const user = (await pool.query(
+    'SELECT id, credits, active, phone, pos_pago, pos_pago_limite FROM users WHERE id=$1', [userId])).rows[0];
+  if (!user?.active) return false;
+  if (await bloqueioPagamentoConsulta(user.id, user, 0, serviceId)) return false;
+  // Serviço da assinatura: só para assinante; repetida não gasta cota.
+  const gate = await assinaturaGateDespachantes(userId, serviceId);
+  if (!gate.ok && gate.code !== 'COTA_ESGOTADA') return false;
+  // Pago por PIX e saiu do guardado: quem chamou devolve o PIX (doCache).
+  const bot = contextoBotWhats.getStore();
+  if (bot) bot.doCache = true;
+  const { pdf } = await consultaCache.entregar(userId, achado, res);
+  if (pdf && user.phone && !noContextoWhats())
+    await sendWhatsAppPdf(user.phone, pdf, `mcdespachadoria-consulta-${String(params?.placa || params?.chassi || '').toUpperCase().replace(/[^A-Z0-9]/g, '') || 'repetida'}.pdf`,
+      `✅ *${achado.service_name}*\nConsulta já feita nos últimos ${consultaCache.DIAS} dias: sem custo.`).catch(() => {});
+  return true;
+}
+
+// /api/query-v2 e /api/query-v3 (rotas próprias, fora do processCatalogQuery).
+const cacheDaRota = (catalogo, rota) => async (req, res) => {
+  try {
+    const { serviceId, params } = req.body || {};
+    const service = catalogo.find(s => s.id === serviceId);
+    if (!guardavel(service, SEM_CACHE_CENTRAL)) return await rota(req, res);
+    if (await consultasLiberadasClienteParceiro(req.user.id).catch(() => null)) return await rota(req, res);
+    if (await entregarConsultaRepetida(req.user.id, serviceId, params, res, service)) return;
+    await consultaCache.rodarEGuardar(req.user.id, serviceId, params, res, async () => rota(req, res));
+  } catch (e) {
+    console.error('[consulta-cache] rota:', e.message);
+    if (!res.headersSent) res.status(500).json({ error: 'Erro interno. Tente novamente.' });
+  }
+};
+
 async function processCatalogQuery(userId, serviceId, params, res, opcoes = {}) {
   // Para saber, no fim, se uma consulta da página Consultas Novas falhou e
   // precisa ficar gravada para reenvio (ver registrarFalhaNova).
@@ -13821,7 +13909,11 @@ async function processCatalogQuery(userId, serviceId, params, res, opcoes = {}) 
   if (chave === null)
     return res.status(409).json({ error: 'Essa mesma consulta já está em andamento. Aguarde o resultado e confira o Histórico — nada foi cobrado por este segundo envio.' });
   try {
-    return await contextoServicoPrePago.run(serviceId, () => processCatalogQueryInterna(userId, serviceId, params, res, acomp));
+    const executar = () => contextoServicoPrePago.run(serviceId, () => processCatalogQueryInterna(userId, serviceId, params, res, acomp));
+    if (!podeGuardarConsulta(serviceId)) return await executar();
+    if (await entregarConsultaRepetida(userId, serviceId, params, res, SERVICES.find(s => s.id === serviceId))
+      .catch(e => { console.error('[consulta-cache] entrega:', e.message); return false; })) return;
+    return await consultaCache.rodarEGuardar(userId, serviceId, params, res, executar, opcoes.apelido);
   } finally {
     if (acomp.chamouFornecedor && acomp.status >= 400 && acomp.status !== 409 && !opcoes.reenvioDe)
       await registrarFalhaNova(userId, serviceId, params, acomp.erro || 'A base não respondeu.')
@@ -17914,7 +18006,7 @@ function findAndStripBase64Pdf(obj) {
 // ── POST /api/query-v2 (API Datacube — aba "Opção 2 Nova Consulta") ───────────
 // Fluxo isolado do /api/query: usa o mesmo saldo/tabelas do usuário, mas nunca
 // toca em SERVICES, MANUAL_SERVICE_IDS ou nas integrações portal/autocrlv.
-app.post('/api/query-v2', requireAuth, async (req, res) => {
+async function consultaOpcao2(req, res) {
   const { serviceId, params } = req.body;
   if (await consultasLiberadasClienteParceiro(req.user.id).catch(() => null))
     return res.status(403).json({ error: CONSULTA_FORA_DO_PARCEIRO_MSG });
@@ -18344,7 +18436,8 @@ app.post('/api/query-v2', requireAuth, async (req, res) => {
     console.error('Erro em /api/query-v2:', err.message);
     res.status(500).json({ error: 'Erro interno. Tente novamente.' });
   }
-});
+}
+app.post('/api/query-v2', requireAuth, cacheDaRota(SERVICES_V2, consultaOpcao2));
 
 // ── POST /api/query-v3 (API Infosimples — aba "Infosimples Nova Consulta") ────
 // Fluxo genérico e isolado dos demais /api/query*: os parâmetros de cada
@@ -18352,7 +18445,7 @@ app.post('/api/query-v2', requireAuth, async (req, res) => {
 // Infosimples), então a validação aqui é só "campo obrigatório preenchido" —
 // não existe um switch por inputType como em SERVICES_V2/Datacube porque a
 // Infosimples já declara nome/obrigatoriedade de cada parâmetro no spec.
-app.post('/api/query-v3', requireAuth, async (req, res) => {
+async function consultaInfosimples(req, res) {
   const { serviceId, params } = req.body;
   if (await consultasLiberadasClienteParceiro(req.user.id).catch(() => null))
     return res.status(403).json({ error: CONSULTA_FORA_DO_PARCEIRO_MSG });
@@ -18415,7 +18508,8 @@ app.post('/api/query-v3', requireAuth, async (req, res) => {
     console.error('Erro em /api/query-v3:', err.message);
     res.status(500).json({ error: 'Erro interno. Tente novamente.' });
   }
-});
+}
+app.post('/api/query-v3', requireAuth, cacheDaRota(SERVICES_V3, consultaInfosimples));
 
 // ── API externa /api/v1 (autenticada por chave de API) ────────────────────────
 // Preço fixo por consulta na API externa — não segue a tabela Infosimples nem
@@ -20358,6 +20452,7 @@ app.get('/api/cron/pix-reconcile', async (req, res) => {
     // Consultas pelo WhatsApp (@consultar): liga o webhook de mensagens recebidas na Z-API.
     await garantirWebhookRecebidasZapi().catch(e => console.error('[zapi] webhook recebidas:', e.message));
     await conferirPedidosWhats().catch(e => console.error('[whatsapp] conferir pedidos:', e.message));
+    await consultaCache.limpar().catch(e => console.error('[consulta-cache] limpeza:', e.message));
     const result = await runPixReconcile();
     res.json({ success: true, ...result });
   } catch (err) {
@@ -21632,6 +21727,10 @@ async function gerarPixBot(phone, chave, user, serviceId, params) {
   const s = serviceId === BOT_DEBITOS_ID ? { name: BOT_DEBITOS_NOME } : serviceId === BOT_ATPVE_PLACA_ID ? { name: BOT_ATPVE_PLACA_NOME } : serviceId === BOT_ATPVE_RIO_ID ? { name: BOT_ATPVE_RIO_NOME } : SERVICES.find(x => x.id === serviceId);
   // completarDados (UF): CRLV-e que pede renavam/documento — soma o valor da
   // Proprietário Atual (v2), que é quem acha esses dados depois do pagamento.
+  // Repetida em 30 dias: entrega direto, sem PIX.
+  if (await entregarRepetidaBot(phone, user, serviceId, params)
+      .catch(e => { console.error('[consulta-cache] robô:', e.message); return null; }))
+    return encerrarSessaoBot(chave);
   const acrescimo = params.completarDados ? BOT_CRLV_ACRESCIMO : 0;
   const base = serviceId === BOT_DEBITOS_ID ? await precoDebitosBot(user.id) : serviceId === BOT_ATPVE_PLACA_ID ? BOT_ATPVE_PLACA_PRECO : serviceId === BOT_ATPVE_RIO_ID ? BOT_ATPVE_RIO_PRECO : await getUserServicePrice(user.id, s);
   const valor = base > 0 ? Math.round((base + acrescimo) * 100) / 100 : base;
@@ -21807,7 +21906,36 @@ async function resolverCrlvBot(s, placa, uf) {
 // Roda a consulta pelo fluxo do painel com uma resposta capturada (mesmo
 // desenho do reenvio do admin) e devolve o resultado na conversa.
 // { tipo: 'ok' | 'erro' | 'pendente', erro? }
+// Pedido do robô que completa os dados depois do PIX (débitos só com a placa,
+// reemissão só com a placa, CRLV-e com renavam): guardado também pelo pedido original.
+const apelidoBot = (serviceId, params) =>
+  serviceId === BOT_DEBITOS_ID || serviceId === BOT_ATPVE_PLACA_ID || params?.completarDados
+    ? { serviceId: `${serviceId}#bot`, params: { placa: params.placa, uf: params.completarDados } } : null;
+
+// Entrega na conversa o resultado guardado. null = não há, consulta normal.
+async function entregarRepetidaBot(phone, user, serviceId, params) {
+  const apelido = apelidoBot(serviceId, params);
+  if (!apelido && !podeGuardarConsulta(serviceId)) return null;
+  const achado = await consultaCache.buscar(user.id, apelido?.serviceId || serviceId, apelido?.params || params);
+  if (!achado) return null;
+  const { saida, fake } = respostaCapturada();
+  await consultaCache.entregar(user.id, achado, fake);
+  if (saida.pdf) {
+    const nome = String(saida.headers['content-disposition'] || '').match(/filename="?([^";]+)/i)?.[1]
+      || `mcdespachadoria-consulta-${refBot(params)}.pdf`;
+    await sendWhatsAppPdf(phone, saida.pdf, nome, `✅ *${achado.service_name}*\n🔎 ${refBot(params)}`);
+  } else if (saida.json?.html_token) {
+    await sendWhatsApp(phone, `Resultado: ${WEBHOOK_BASE_URL || 'https://www.despachantesconsultas.com.br'}/api/html/${saida.json.html_token}`);
+  }
+  await sendWhatsApp(phone, `✅ Essa consulta já tinha sido feita nos últimos ${consultaCache.DIAS} dias: saiu sem custo.\nPara outra consulta, digite *@consultar*.`);
+  return { tipo: 'ok', serviceId: achado.service_id, doCache: true };
+}
+
 async function executarConsultaBot(phone, chave, user, serviceId, params, pagoPix = false, gratis = false, valorPago = null) {
+  const repetida = await entregarRepetidaBot(phone, user, serviceId, params)
+    .catch(e => { console.error('[consulta-cache] robô:', e.message); return null; });
+  if (repetida) return repetida;
+  const apelido = apelidoBot(serviceId, params);
   let precoFixo = null;
   if (serviceId === BOT_DEBITOS_ID) {
     await sendWhatsApp(phone, `⏳ ${gratis ? '' : 'Pagamento recebido! '}Buscando os dados da placa *${params.placa}* para a consulta de débitos...`);
@@ -21869,7 +21997,7 @@ async function executarConsultaBot(phone, chave, user, serviceId, params, pagoPi
   const bot = { chave, pdfs: 0, pagoPix, gratis, precoFixo, precoFixoServico: precoFixo != null ? serviceId : null };
   const marca = await marcaDoUsuarioCache(user.id).catch(() => null);
   const rodar = () => contextoBotWhats.run(bot, () =>
-    contextoMarca.run({ marca }, () => processCatalogQuery(user.id, serviceId, params, fake)));
+    contextoMarca.run({ marca }, () => processCatalogQuery(user.id, serviceId, params, fake, { apelido })));
   await rodar();
   // Débitos por Estado: o órgão cai e volta em seguida (AVD6434, 14/11/2026 —
   // "Orgão fora de operação" à 0h13 e, de dia, a mesma chamada com o mesmo CNPJ
@@ -21896,7 +22024,7 @@ async function executarConsultaBot(phone, chave, user, serviceId, params, pagoPi
       await sendWhatsAppPdf(phone, saida.pdf, nomeArq, `✅ *${s.name}*\n🔎 ${refBot(params)}`);
     }
     await sendWhatsApp(phone, `✅ Pronto! O documento também fica no Histórico do painel.\nPara outra consulta, digite *@consultar*.`);
-    return { tipo: 'ok', serviceId };
+    return { tipo: 'ok', serviceId, doCache: bot.doCache };
   }
   const j = saida.json && typeof saida.json === 'object' ? saida.json : {};
   if (j.pending) {
@@ -21909,6 +22037,21 @@ async function executarConsultaBot(phone, chave, user, serviceId, params, pagoPi
   }
   await sendWhatsApp(phone, `✅ *${s.name}* concluída. Veja o resultado no Histórico do painel.\nPara outra consulta, digite *@consultar*.`);
   return { tipo: 'ok', serviceId };
+}
+
+// Resultado veio do guardado depois de o PIX ter sido pago: o dinheiro volta.
+async function devolverPixRepetida(tabela, ped, queryId) {
+  let devolvido = false;
+  try { await mpRefundPayment(ped.gateway_id); devolvido = true; }
+  catch (e) { console.error(`[consulta-cache] estorno do pedido ${ped.id}:`, e.message); }
+  await pool.query(`UPDATE ${tabela} SET status='CONCLUIDO', refund_status=$2, query_id=$3 WHERE id=$1`,
+    [ped.id, devolvido ? 'DEVOLVIDO' : 'FALHOU', queryId]);
+  const phone = ped.phone || (await pool.query('SELECT phone FROM users WHERE id=$1', [ped.user_id])).rows[0]?.phone;
+  if (phone) await sendWhatsApp(phone, devolvido
+    ? `Essa consulta já tinha sido feita nos últimos 30 dias e não é cobrada: o PIX de ${fmtMoneyBRL(ped.valor)} foi devolvido.`
+    : `Essa consulta já tinha sido feita nos últimos 30 dias e não é cobrada, mas não consegui devolver o PIX automaticamente — fale com o suporte.`).catch(() => {});
+  if (!devolvido && ADMIN_PHONE)
+    await sendWhatsApp(ADMIN_PHONE, `🚨 *PIX de consulta repetida NÃO devolvido*\nPedido #${ped.id} (${tabela}), ${fmtMoneyBRL(ped.valor)}, pagamento MP ${ped.gateway_id}.`, { marca: false }).catch(() => {});
 }
 
 // Pagamento de um pedido do WhatsApp: confere no Mercado Pago e, aprovado, roda
@@ -21973,6 +22116,7 @@ async function processarPagamentoWhats(gatewayId) {
     }
     return sendWhatsApp(ped.phone, msgErro);
   }
+  if (res.doCache) return void await devolverPixRepetida('whatsapp_pedidos', ped, q?.id || null);
   if (q?.transaction_id)
     await pool.query(`UPDATE transactions SET description = description || ' (pago por PIX no WhatsApp)' WHERE id=$1`, [q.transaction_id]);
   if (res.tipo === 'pendente' && q) {
@@ -22186,6 +22330,13 @@ async function processarPagamentoConsultaPix(gatewayId) {
     // No ATPVe Rio v2 o texto é nosso e a lista de campos pode passar de 400
     // caracteres: erroParaWhats a trocaria pelo aviso genérico.
     return void await devolverConsultaPix(ped, ped.service_id === CRDD_ATPVE_SERVICE_ID ? msg : erroParaWhats(msg), q?.id || null);
+  }
+  if (bot.doCache && q) {
+    await devolverPixRepetida('consulta_pix_pedidos', ped, q.id);
+    const tk = (await pool.query('SELECT token FROM pdf_cache WHERE query_id=$1 ORDER BY id DESC LIMIT 1', [q.id])).rows[0]?.token;
+    await pool.query(`UPDATE consulta_pix_pedidos SET resultado=$2 WHERE id=$1`, [ped.id,
+      JSON.stringify(saida.pdf ? { tipo: 'pdf', token: tk } : { tipo: 'json', data: saida.json })]);
+    return;
   }
   if (q?.transaction_id)
     await pool.query(`UPDATE transactions SET description = description || ' (pago por PIX — só esta consulta)' WHERE id=$1`, [q.transaction_id]);
@@ -22410,9 +22561,16 @@ async function numeroAtpveDaPlaca(serviceId, params, nome) {
 }
 
 // O painel pergunta antes de abrir o pop-up de pagamento: placa repetida sai sem custo.
-app.get('/api/numero-atpve/anterior', requireAuth, async (req, res) => {
-  const pdf = await numeroAtpveDaPlaca(String(req.query.servico || ''), { placa: req.query.placa }, 'Numero ATPVe');
-  res.json({ existe: !!pdf });
+app.post('/api/consulta/anterior', requireAuth, async (req, res) => {
+  try {
+    const { serviceId, params } = req.body || {};
+    const existe = !!(await numeroAtpveDaPlaca(String(serviceId || ''), params, 'Numero ATPVe'))
+      || (podeGuardarConsulta(serviceId) && !!(await consultaCache.buscar(req.user.id, serviceId, params)));
+    res.json({ existe });
+  } catch (e) {
+    console.error('[consulta-cache] anterior:', e.message);
+    res.json({ existe: false });
+  }
 });
 
 app.post('/api/consulta-pix', requireAuth, bloquearApiPagamento, async (req, res) => {
@@ -22435,7 +22593,8 @@ app.post('/api/consulta-pix', requireAuth, bloquearApiPagamento, async (req, res
     if (!user?.active) return res.status(403).json({ error: 'Conta bloqueada.' });
     if (user.pos_pago && !soPrePago(service.id)) return res.status(400).json({ error: 'Sua conta é pós-paga: as consultas entram na fatura.' });
 
-    if (await numeroAtpveDaPlaca(serviceId, params, service.name))
+    if (await numeroAtpveDaPlaca(serviceId, params, service.name)
+        || (podeGuardarConsulta(serviceId) && await consultaCache.buscar(user.id, serviceId, params)))
       return res.status(409).json({ error: 'Essa placa já foi consultada e sai sem custo: atualize a página e consulte de novo.' });
 
     const valor = Math.round((await valorConsultaPix(user.id, service, params)) * 100) / 100;

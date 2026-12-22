@@ -319,6 +319,17 @@ Voltaram ao catálogo em 15/09/2026, pela Vistocar (`atpve-vistocar-rj` e `atpve
 
 O Inserir (`inserir-comunicacao-venda`) só importa no portal; a entrega é o "Transmitir" de "Meus Comunicados de Venda" (é quando o portal nos cobra). A consulta fica `aguardando_pdf` sem transação e o débito é do `finalizePendingQuery` (`cobrarComunicacaoTransmitida`) só com situação `comunicado` — no botão ou na sincronização do `GET /api/queries`. Pedidos anteriores já estavam cobrados e não repetem. O avulso `venda-transmitir` recusa comunicação pendente daqui, e o serviço fica fora do "Pague apenas esta consulta". **Transmissão real com o código novo ainda não vista.**
 
+## Consulta repetida em 30 dias: não chama o fornecedor e não cobra (22/12/2026)
+
+Dono: toda consulta, de **todas as APIs**, que já saiu com sucesso volta guardada por 30 dias, sem chamada nova e sem cobrança para ninguém (vale entre clientes). [consulta-cache.js](consulta-cache.js), tabela `consulta_cache` (chave = serviço + dados + marca do parceiro). Cobre `processCatalogQuery` (painel, API de chave, PIX avulso, @consultar), `/api/query-v2` e `/api/query-v3`.
+- A repetida grava no histórico com R$ 0,00, sem transação (sem ganho de parceiro) e sem gastar cota da assinatura (que continua exigida).
+- **Ficam de fora** (`guardavel`): emissão/cancelamento de ATPV-e, grupo Comunicação Venda, CRLV-e Agendado, assinaturas, documentos gerados e o que fica pendente. Serviço novo com `inputType` de consulta entra sozinho; um que execute ato precisa ficar fora.
+- Antes do PIX: o painel pergunta `POST /api/consulta/anterior`, o robô entrega direto e `/api/consulta-pix` responde 409. PIX que ainda assim for pago e cair no guardado é devolvido (`contextoBotWhats.doCache`).
+- Outra marca (parceiro x MC) consulta e cobra de novo, porque o PDF leva o nome.
+- Chamadas à Placa Fácil também têm cache por fornecedor (`lerPlacaFacil`, tabela `atpve_numero_cache`), que vale dentro de consultas compostas (Portal SENATRAN, Reemissão ATPVe): essas continuam cobrando o preço delas.
+- A consulta avulsa pública (`/consulta-avulsa`) e a chave Geral do CRLV 2 não passam por aqui.
+- Dado que muda (débitos, roubo/furto, comunicação de venda, CRLV-e) pode sair com até 30 dias.
+
 ## API externa (/api/v1 — chave de API)
 
 - Autenticação por chave `mcd_...` (header `X-API-Key` ou `Authorization: Bearer`), middleware `requireApiKey`. Só o SHA-256 fica na tabela `api_keys`; a chave completa aparece uma única vez na criação.
