@@ -509,3 +509,5 @@ A aba "CSV E ENDEREÇO" também lista os telefones (celulares e fixos, até 10) 
 A **Consulta do Portal SENATRAN** também fica fora deste cache (dono, 23/12/2026, `SEM_CACHE_CENTRAL`).
 
 **Laudo CSV excluído** (`dcr-siscsv`, dono, 23/12/2026; 39 pedidos, nenhum saiu): `removido` + `unavailable`.
+
+**CSV da Opção 2 suspenso** (`dc-csv`, dono, 23/12/2026): a Datacube responde 500 (código 1437) desde 20/12 e a resposta vem com `paid:true`. `unavailable` em `SERVICES_V2`; para religar, tirar a flag.

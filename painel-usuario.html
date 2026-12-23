@@ -7901,7 +7901,7 @@ function renderServiceListV2(filter = '') {
         <div class="font-medium text-gray-800 text-sm">${s.name}</div>
         <div class="text-xs text-gray-400 mt-0.5">${inputTypeLabelV2(s.inputType)}</div>
       </div>
-      <div class="price-tag text-sm flex-shrink-0">${fmt(s.price)}</div>
+      <div class="price-tag text-sm flex-shrink-0">${s.unavailable ? 'Suspenso' : fmt(s.price)}</div>
     </button>`;
   document.getElementById('service-list-v2').innerHTML = svcs.map(renderBtn).join('')
     || '<p class="text-sm text-gray-400 col-span-2 text-center py-4">Nenhum serviço encontrado.</p>';
@@ -7913,6 +7913,11 @@ function filterServiceListV2() {
 
 function selectServiceV2(svc) {
   if (typeof svc === 'string') svc = JSON.parse(svc);
+  if (svc.unavailable) {
+    document.getElementById('query-form-wrap-v2').classList.add('hidden');
+    toast(svc.slowNote || 'Serviço temporariamente indisponível.', 'aviso');
+    return;
+  }
   selectedSvcV2 = svc;
   document.getElementById('form-service-name-v2').textContent = svc.icon + ' ' + svc.name;
   document.getElementById('form-service-price-v2').textContent = fmt(svc.price);
