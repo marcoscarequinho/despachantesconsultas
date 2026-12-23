@@ -12642,8 +12642,9 @@ function senatranMontarDados(placa, dd, sen) {
 
 // Endereços do proprietário (dono, 21/12/2026): a mesma Localização CPF V3 do
 // catálogo (Datacube). Só CPF; CNPJ o endpoint não atende. Falha não barra o
-// relatório: devolve null e a aba avisa. Telefones e e-mails ficam de fora — o
-// relatório abre sem login e o pedido foi só o endereço.
+// relatório: devolve null e a aba avisa. Telefones (celulares e fixos) entraram
+// em 23/12/2026 (dono), na mesma resposta; e-mails ficam de fora. O relatório
+// abre sem login.
 async function senatranEnderecos(documento) {
   const cpf = String(documento || '').replace(/\D/g, '');
   if (cpf.length !== 11) return null;
@@ -12659,7 +12660,11 @@ async function senatranEnderecos(documento) {
     const res = Array.isArray(j.result) ? j.result[0] : j.result;
     const lista = res?.historicos?.enderecos ?? res?.enderecos;
     const txt = v => String(v ?? '').replace(/\s+/g, ' ').trim();
-    return (Array.isArray(lista) ? lista : []).slice(0, 5).map(x => {
+    const h = res?.historicos || res || {};
+    const telefones = [...new Set([...(h.celulares || []), ...(h.telefones || [])]
+      .map(t => txt(t).replace(/\D/g, '')).filter(t => /^\d{10,11}$/.test(t)))]
+      .slice(0, 10).map(t => t.replace(/^(\d{2})(\d{4,5})(\d{4})$/, '($1) $2-$3'));
+    const enderecos = (Array.isArray(lista) ? lista : []).slice(0, 5).map(x => {
       const numero = txt(x.numero), complemento = txt(x.complemento);
       let logradouro = txt(x.logradouro);
       // O logradouro costuma repetir o número e o complemento no fim.
@@ -12678,6 +12683,7 @@ async function senatranEnderecos(documento) {
         cep: txt(x.cep),
       };
     }).filter(e => e.rua || e.cep);
+    return { enderecos, telefones };
   } catch (e) {
     console.error('[senatran] Localização CPF V3 falhou:', e.message);
     return null;
@@ -12794,7 +12800,8 @@ ${corpo}
 </div></body></html>`;
 }
 
-function senatranHtml(d, codigo, links, enderecos) {
+function senatranHtml(d, codigo, links, contato) {
+  const enderecos = contato?.enderecos, telefones = contato?.telefones;
   const e = escapeHtmlServer;
   const val = x => (x ? e(x) : '<span class="nd">Indisponível</span>');
   const linha = (rot, valor, extra = '') => `<tr${extra}><th>${e(rot)}</th><td>${valor}</td></tr>`;
@@ -12813,7 +12820,9 @@ function senatranHtml(d, codigo, links, enderecos) {
         linha('Cidade/UF:', val(x.cidade)), linha('CEP:', val(x.cep)),
       ].join('')}</table>`).join('')
     : `<div class="vazio">${semEndereco}</div>`;
-  const csvPainel = `<div class="vazio">CSV indisponível temporariamente</div><h2 class="end">Endereço do Proprietário</h2>${enderecoPainel}`;
+  const csvPainel = `<div class="vazio">CSV indisponível temporariamente</div><h2 class="end">Endereço do Proprietário</h2>${enderecoPainel}${telefones?.length
+    ? `<h2 class="end">Telefones do Proprietário</h2><table class="dados">${telefones.map((t, i) => linha(`Telefone ${i + 1}:`, e(t))).join('')}</table>`
+    : ''}`;
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const veiculo = [
     linha('Placa Atual:', val(d.placa)),
@@ -12886,7 +12895,7 @@ async function senatranConsultar(placa) {
     return { status: 422, erro: 'Placa sem dados nas bases consultadas. Nada foi cobrado.' };
   // Cada "Sim" com detalhe vira link para um anexo no pdf_cache (o PDF da
   // comunicação de venda e as páginas de RENAJUD/RENAINF), gravado pelo chamador.
-  const [comunicadoPdf, ocorrenciasRenajud, multasRenainf, enderecos] = await Promise.all([
+  const [comunicadoPdf, ocorrenciasRenajud, multasRenainf, contato] = await Promise.all([
     dados.comunicacao === 'Sim' ? senatranComunicadoPdf(placa, dados) : null,
     dados.renajud === 'Sim' ? senatranRenajud(placa) : null,
     dados.renainf === 'Sim' ? senatranRenainf(placa) : null,
@@ -12901,7 +12910,7 @@ async function senatranConsultar(placa) {
   if (comunicadoPdf) anexar('comunicacao', 'pdf', comunicadoPdf);
   if (ocorrenciasRenajud) anexar('renajud', 'html', Buffer.from(senatranDetalheHtml(dados, 'Restrições Judiciais RENAJUD', senatranSecoesRenajud(ocorrenciasRenajud)), 'utf8'));
   if (multasRenainf) anexar('renainf', 'html', Buffer.from(senatranDetalheHtml(dados, 'Infrações RENAINF', senatranSecoesRenainf(multasRenainf)), 'utf8'));
-  return { html: senatranHtml(dados, codigo, links, enderecos), anexos, temEndereco: !!enderecos?.length, temCodigo: !!codigo, fontes: { dd: !!dd, sen: !!sen } };
+  return { html: senatranHtml(dados, codigo, links, contato), anexos, temEndereco: !!contato?.enderecos?.length, temCodigo: !!codigo, fontes: { dd: !!dd, sen: !!sen } };
 }
 
 // ── Numero ATPVe v2 (host novo da Placa Fácil, servico "Número ATPVe") ───────

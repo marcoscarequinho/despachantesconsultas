@@ -503,3 +503,5 @@ O PDF do "Sim" (`senatranComunicadoPdf`) traz só os sete campos pedidos pelo do
 ### "Sim" de RENAJUD e RENAINF no Portal SENATRAN (23/12/2026)
 
 Os dois indicadores "Sim" abrem página própria no mesmo layout (`senatranDetalheHtml`, anexos HTML no `pdf_cache`, sem login): RENAJUD pela `ConsultaVeicularRenajud` da DirectData (R$ 1,90), RENAINF pela `renainf_multas` da Placa Fácil (R$ 0,60), só chamadas quando o indicador é Sim; sem detalhe, o "Sim" sai sem link. O relatório principal é gravado **depois** dos anexos (histórico e reenvio pegam o `id` mais novo). Conferido com a RKQ6D85. Relatório guardado no cache de 30 dias antes desta data sai sem os links.
+
+A aba "CSV E ENDEREÇO" também lista os telefones (celulares e fixos, até 10) da mesma Localização CPF V3 (dono, 23/12/2026).
