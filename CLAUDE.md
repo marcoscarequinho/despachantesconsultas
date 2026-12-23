@@ -507,3 +507,5 @@ Os dois indicadores "Sim" abrem página própria no mesmo layout (`senatranDetal
 A aba "CSV E ENDEREÇO" também lista os telefones (celulares e fixos, até 10) da mesma Localização CPF V3 (dono, 23/12/2026).
 
 A **Consulta do Portal SENATRAN** também fica fora deste cache (dono, 23/12/2026, `SEM_CACHE_CENTRAL`).
+
+**Laudo CSV excluído** (`dcr-siscsv`, dono, 23/12/2026; 39 pedidos, nenhum saiu): `removido` + `unavailable`.

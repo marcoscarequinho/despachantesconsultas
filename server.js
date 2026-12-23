@@ -303,7 +303,9 @@ dcr('numero_atpv',      'Número do ATPV-e vigente',               20.00, 'Docum
 dcr('placa_crv',        'CRV pela Placa (PDF)',                   49.90, 'Documentos do veículo', 'placa', { doc: true, icon: '📄' });
 dcr('crv_seguranca',    'Código de Segurança do CRV',             25.00, 'Documentos do veículo', 'placa', { icon: '🔐' });
 dcr('cod_seguranca',    'Código de Segurança do CLA (CRLV)',      25.00, 'Documentos do veículo', 'placa', { icon: '🔐' });
-dcr('siscsv',           'Laudo CSV (Certificado de Segurança Veicular)', 3.00, 'Documentos do veículo', 'placa', { doc: true, icon: '🛡️' });
+// Laudo CSV removido (dono, 23/12/2026): 39 pedidos e nenhum saiu.
+dcr('siscsv',           'Laudo CSV (Certificado de Segurança Veicular)', 3.00, 'Documentos do veículo', 'placa', { doc: true, icon: '🛡️',
+  removido: true, unavailable: true, slowNote: 'Laudo CSV não está mais disponível.' });
 for (const [uf, codigo, custo] of [
   ['AC', 'crlv_ac', 9.90], ['AL', 'crlv_ag_al', 39.90], ['AP', 'crlv_ap', 4.90], ['BA', 'crlv_ba', 24.90],
   ['CE', 'crlv_ag_ce', 39.90], ['ES', 'crlv_ag_es', 29.90], ['GO', 'crlv_go', 7.90], ['MA', 'crlv_ma', 5.00],
