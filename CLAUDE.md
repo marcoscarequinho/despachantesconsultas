@@ -499,3 +499,7 @@ O PDF do "Sim" (`senatranComunicadoPdf`) traz só os sete campos pedidos pelo do
 ### ATPVe Rio simplificada no WhatsApp (16/12/2026)
 
 Última opção do menu do @consultar (`atpve-rio-simples-whats`, id virtual, **R$ 65,00 fixo**, PIX): o cliente informa **placa, CPF do comprador e valor** (sem ponto). Depois do PIX, `montarAtpveRioSimples` preenche a emissão `dcr-atpve` do RJ: Consulta Veicular Nacional (veículo; vendedor = proprietário), Número do CRV Digital v2 da Vistocar (despbrasil de reserva; sem número, emite assim mesmo), Localização CPF V3 (comprador e e-mails; sem e-mail vai `usuario@mygmail.com.br`, texto do dono) e o código do município pelo CEP. Data da venda = hoje. Só placa do RJ. Como é pago por PIX, a transação nasce junto com o pedido (o cron não tira do saldo) e é apagada se o PIX voltar. Conferido em 16/12/2026: montagem dos dados com a KVD4F36 em 14 s. **PIX pago e emissão real por esse caminho ainda não vistos.**
+
+### "Sim" de RENAJUD e RENAINF no Portal SENATRAN (23/12/2026)
+
+Os dois indicadores "Sim" abrem página própria no mesmo layout (`senatranDetalheHtml`, anexos HTML no `pdf_cache`, sem login): RENAJUD pela `ConsultaVeicularRenajud` da DirectData (R$ 1,90), RENAINF pela `renainf_multas` da Placa Fácil (R$ 0,60), só chamadas quando o indicador é Sim; sem detalhe, o "Sim" sai sem link. O relatório principal é gravado **depois** dos anexos (histórico e reenvio pegam o `id` mais novo). Conferido com a RKQ6D85. Relatório guardado no cache de 30 dias antes desta data sai sem os links.

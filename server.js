@@ -5433,10 +5433,11 @@ app.get('/api/queries', requireAuth, async (req, res) => {
               pc.token      AS pdf_token,
               pc.expires_at AS pdf_expires
        FROM queries q
-       LEFT JOIN pdf_cache pc
-         ON pc.query_id = q.id
-        AND pc.user_id  = q.user_id
-        AND pc.expires_at > NOW()
+       LEFT JOIN LATERAL (
+         SELECT token, expires_at FROM pdf_cache
+          WHERE query_id = q.id AND user_id = q.user_id AND expires_at > NOW()
+          ORDER BY id DESC LIMIT 1
+       ) pc ON TRUE
        WHERE q.user_id=$1
        ORDER BY q.created_at DESC LIMIT 100`,
       [req.user.id]
@@ -12683,11 +12684,121 @@ async function senatranEnderecos(documento) {
   }
 }
 
-function senatranHtml(d, codigo, comunicadoToken, enderecos) {
+// Detalhe dos "Sim" de RENAJUD e RENAINF (dono, 23/12/2026). Só são chamados
+// quando o indicador é Sim. O /consultar-senatran do portal traz blocos
+// "renajud"/"renainf", mas veio com lista vazia mesmo com o indicador ligado
+// (RKQ6D85), então as fontes são a DirectData (R$ 1,90) e a Placa Fácil
+// (R$ 0,60). null = sem detalhe: o "Sim" sai sem link, a consulta não falha.
+async function senatranRenajud(placa) {
+  const svc = DIRECTDATA_SVCS['dd-renajud'];
+  try {
+    const resp = await chamarDirectData(svc.endpoint, { Placa: placa });
+    const meta = resp.json?.metaDados || {};
+    await registrarConsumoDirectData({ serviceId: SENATRAN_SERVICE_ID, svc, meta, custo: meta.resultadoId === 1 ? svc.custo : 0 });
+    const oc = meta.resultadoId === 1 ? resp.json?.retorno?.ocorrencias : null;
+    return Array.isArray(oc) && oc.length ? oc : null;
+  } catch (e) {
+    console.error(`[senatran] RENAJUD falhou (placa ${placa}):`, e.semChave ? 'sem DIRECTDATA_TOKEN' : e.message);
+    return null;
+  }
+}
+
+async function senatranRenainf(placa) {
+  try {
+    const c = await consultarServicoPlacaFacil('renainf_multas', placa, 'Consulta do Portal SENATRAN (RENAINF)', j => Array.isArray(j.multas));
+    return c.json?.multas?.length ? c.json : null;
+  } catch (e) {
+    console.error(`[senatran] RENAINF falhou (placa ${placa}):`, e.message);
+    return null;
+  }
+}
+
+// Seções da página de detalhe: [título, [[rótulo, valor], …]].
+function senatranSecoesRenajud(ocorrencias) {
+  return ocorrencias.map((o, i) => [`Restrição ${i + 1}`, [
+    ['Situação', o.status], ['Tipo de Restrição', o.tipoRestricao], ['Número do Processo', o.numeroProcesso],
+    ['Tribunal', o.tribunal], ['Órgão Judicial', o.orgaoJulgador],
+    ['Município/UF', [o.orgaoJulgadorMunicipio, o.orgaoJulgadorUf].filter(Boolean).join(' / ')],
+    ['Data de Inclusão', o.dataInclusao], ['Magistrado (inclusão)', o.magistradoInclusao],
+    ['Data de Exclusão', o.dataExclusao], ['Magistrado (exclusão)', o.magistradoExclusao],
+  ].filter(([, v]) => v)]);
+}
+
+function senatranSecoesRenainf(r) {
+  const brl = v => (Number.isFinite(Number(v)) && String(v ?? '') !== '' ? fmtMoneyBRL(Number(v)) : '');
+  const sn = v => (['true', '1'].includes(String(v)) ? 'Sim' : 'Não');
+  const resumo = ['Resumo', [
+    ['Infrações encontradas', r.quantidade ?? r.multas.length], ['Valor total', brl(r.valor_total)],
+    ['Total exigível', brl(r.valor_total_exigivel)], ['Total não exigível', brl(r.valor_total_nao_exigivel)],
+    ['Observação', r.message],
+  ].filter(([, v]) => v || v === 0)];
+  return [resumo, ...r.multas.map((m, i) => [`Infração ${i + 1} — Auto ${m.auto_infracao || 'não informado'}`, [
+    ['Data da Infração', m.data_infracao || String(m.data_infracao_iso || '').slice(0, 10).split('-').reverse().join('/')],
+    ['Órgão Autuador', m.orgao_autuador], ['Auto de Infração', m.auto_infracao],
+    ['Código da Infração', m.codigo_completo || m.cod_infracao], ['Descrição', m.descricao || m.cod_infracao_descricao],
+    ['Enquadramento', m.artigo_ctb], ['Gravidade', m.nivel_gravidade], ['Pontos', m.pontos],
+    ['Valor', brl(m.valor_multa)], ['Exigível', sn(m.exigivel)], ['Infrator', m.infrator],
+    ['Medida Administrativa', m.medida_administrativa], ['Suspensão do direito de dirigir', sn(m.suspensao_direito_dirigir)],
+  ].filter(([, v]) => v)])];
+}
+
+const SENATRAN_CSS = `
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:#333;font:14px/1.4 Rawline,"Helvetica Neue",Arial,sans-serif}
+.pg{max-width:1000px;margin:0 auto;padding:32px 24px 48px}
+h1{font-size:30px;font-weight:300;margin:0 0 56px;color:#333}
+.aviso{margin:0 0 56px 45px;font-size:15px}.aviso b{display:block}
+h2{font-size:22px;font-weight:700;color:#0d7bff;margin:0 0 12px}
+table{border-collapse:collapse}
+.info{width:100%;border:1px solid #ddd;margin-bottom:28px}
+.info th,.info td{border-top:1px solid #ddd;padding:9px 10px;text-align:left;font-weight:400;font-size:13px}
+.info tr:first-child th,.info tr:first-child td{border-top:0}
+.info th{width:167px}
+.dados{width:100%;max-width:540px;border-top:0}
+.dados th,.dados td{border-bottom:1px solid #b9b9b9;padding:10px 10px;text-align:left;font-weight:400;font-size:13px;vertical-align:top}
+.dados th{width:215px;color:#333}
+.dados td{color:#333;word-break:break-word}
+.lnk{color:#1351b4;text-decoration:underline}
+.nd{color:#888}
+h3{font-size:14px;color:#0c326f;margin:16px 0 0}
+.rodape{margin-top:40px;padding-top:14px;border-top:1px solid #e0e0e0;font-size:11.5px;color:#777;line-height:1.5}
+@media(max-width:600px){.pg{padding:20px 12px}h1{margin-bottom:28px}.aviso{margin-left:0;margin-bottom:28px}.dados th{width:42%}}`;
+
+// Cabeçalho comum ("Consultar Veículo" + Atenção + Dados informados).
+function senatranTopo(d) {
+  const val = x => (x ? escapeHtmlServer(x) : '<span class="nd">Indisponível</span>');
+  return `<h1>Consultar Veículo</h1>
+<div class="aviso"><b>Atenção</b>As informações obtidas através de consulta a este site não servem como certidão de regularidade.</div>
+<h2>Dados informados</h2>
+<table class="info">
+<tr><th>Código Renavam</th><td>${val(d.renavam)}</td></tr>
+<tr><th>Placa</th><td>${val(d.placa)}</td></tr>
+<tr><th>CPF/CNPJ</th><td>${val(d.documento)}</td></tr>
+</table>`;
+}
+
+function senatranDetalheHtml(d, titulo, secoes) {
+  const e = escapeHtmlServer;
+  const corpo = secoes.map(([nome, linhas]) => `<h3>${e(nome)}</h3><table class="dados">${
+    linhas.map(([r, v]) => `<tr><th>${e(r)}:</th><td>${e(v)}</td></tr>`).join('')}</table>`).join('');
+  const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+  return `<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${e(titulo)} — ${e(d.placa)}</title>
+<style>${SENATRAN_CSS}</style></head><body><div class="pg">
+${senatranTopo(d)}
+<h2>${e(titulo)}</h2>
+${corpo}
+<div class="rodape">Consulta realizada em ${e(agora)} por MC Despachadoria Consultas. Esta página reproduz o layout do Portal de Serviços SENATRAN, mas <b>não é o portal oficial</b>: os dados vêm de bases consultadas pela plataforma.</div>
+</div></body></html>`;
+}
+
+function senatranHtml(d, codigo, links, enderecos) {
   const e = escapeHtmlServer;
   const val = x => (x ? e(x) : '<span class="nd">Indisponível</span>');
   const linha = (rot, valor, extra = '') => `<tr${extra}><th>${e(rot)}</th><td>${valor}</td></tr>`;
-  const link = x => (x === 'Sim' ? '<span class="lnk">Sim</span>' : val(x));
+  const link = (x, href) => (x === 'Sim' && href ? `<a class="lnk" href="${e(href)}" target="_blank" rel="noopener">Sim</a>` : val(x));
   // Aba CSV (Certificado de Segurança Veicular — "CSVs emitidos" do portal): a
   // fonte é o dc-csv da Datacube, fora do ar desde 20/12/2026 (HTTP 500, código
   // 1437; o suporte deles confirmou que é temporário). Enquanto isso a aba só
@@ -12727,9 +12838,9 @@ function senatranHtml(d, codigo, comunicadoToken, enderecos) {
   const indicadores = [
     ...d.restricoes.map((r, i) => linha(`Restrição-${i + 1}:`, e(r))),
     linha('Existe ocorrência de roubo/furto ativa:', val(d.roubo)),
-    linha('Existe comunicação de venda ativa?', comunicadoToken && d.comunicacao === 'Sim' ? `<a class="lnk" href="/api/pdf/${e(comunicadoToken)}" target="_blank" rel="noopener">Sim</a>` : val(d.comunicacao)),
-    linha('Existe restrição judicial RENAJUD?', link(d.renajud)),
-    linha('Existe multa RENAINF?', link(d.renainf)),
+    linha('Existe comunicação de venda ativa?', link(d.comunicacao, links.comunicacao)),
+    linha('Existe restrição judicial RENAJUD?', link(d.renajud, links.renajud)),
+    linha('Existe multa RENAINF?', link(d.renainf, links.renainf)),
     linha('Existe recall?', val(d.recall)),
     linha('Ostenta placa novo padrão?', val(d.novoPadrao)),
     linha('Existe restrição PGFN?', val(d.pgfn)),
@@ -12740,45 +12851,19 @@ function senatranHtml(d, codigo, comunicadoToken, enderecos) {
 <html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Consultar Veículo — ${e(d.placa)}</title>
-<style>
-*{box-sizing:border-box}
-body{margin:0;background:#fff;color:#333;font:14px/1.4 Rawline,"Helvetica Neue",Arial,sans-serif}
-.pg{max-width:1000px;margin:0 auto;padding:32px 24px 48px}
-h1{font-size:30px;font-weight:300;margin:0 0 56px;color:#333}
-.aviso{margin:0 0 56px 45px;font-size:15px}.aviso b{display:block}
-h2{font-size:22px;font-weight:700;color:#0d7bff;margin:0 0 12px}
-table{border-collapse:collapse}
-.info{width:100%;border:1px solid #ddd;margin-bottom:28px}
-.info th,.info td{border-top:1px solid #ddd;padding:9px 10px;text-align:left;font-weight:400;font-size:13px}
-.info tr:first-child th,.info tr:first-child td{border-top:0}
-.info th{width:167px}
+<style>${SENATRAN_CSS}
 .tabs{display:flex;border-bottom:1px solid #ddd}
 .tabs label{padding:14px 22px;cursor:pointer;color:#444;font-size:14.5px;border-bottom:3px solid transparent;margin-bottom:-1px}
 input.t{position:absolute;opacity:0;pointer-events:none}
 #t1:checked~.tabs label[for=t1],#t2:checked~.tabs label[for=t2],#t3:checked~.tabs label[for=t3]{color:#0c326f;border-bottom-color:#0c326f}
 .painel{display:none}
 #t1:checked~#p1,#t2:checked~#p2,#t3:checked~#p3{display:block}
-.dados{width:100%;max-width:540px;border-top:0}
-.dados th,.dados td{border-bottom:1px solid #b9b9b9;padding:10px 10px;text-align:left;font-weight:400;font-size:13px;vertical-align:top}
-.dados th{width:215px;color:#333}
-.dados td{color:#333;word-break:break-word}
-.lnk{color:#1351b4;text-decoration:underline}
-.nd{color:#888}
-.extra th,.extra td{background:#fff8e1}.cod{font-size:15px;letter-spacing:1px}.crv{margin-left:14px;white-space:nowrap;font-size:12.5px;color:#444}@media(max-width:600px){.crv{display:block;margin:4px 0 0}}
+.extra th,.extra td{background:#fff8e1}.cod{font-size:15px;letter-spacing:1px}.crv{margin-left:14px;white-space:nowrap;font-size:12.5px;color:#444}@media(max-width:600px){.crv{display:block;margin:4px 0 0}.tabs label{padding:12px 10px;font-size:13px}}
 .vazio{padding:18px 10px;max-width:540px;color:#555;border-bottom:1px solid #b9b9b9}
-.end{margin-top:24px}h3{font-size:14px;color:#0c326f;margin:16px 0 0}
-.rodape{margin-top:40px;padding-top:14px;border-top:1px solid #e0e0e0;font-size:11.5px;color:#777;line-height:1.5}
-@media(max-width:600px){.pg{padding:20px 12px}h1{margin-bottom:28px}.aviso{margin-left:0;margin-bottom:28px}.tabs label{padding:12px 10px;font-size:13px}.dados th{width:42%}}
+.end{margin-top:24px}
 @media print{.tabs{display:none}.painel{display:block!important;margin-bottom:18px}}
 </style></head><body><div class="pg">
-<h1>Consultar Veículo</h1>
-<div class="aviso"><b>Atenção</b>As informações obtidas através de consulta a este site não servem como certidão de regularidade.</div>
-<h2>Dados informados</h2>
-<table class="info">
-<tr><th>Código Renavam</th><td>${val(d.renavam)}</td></tr>
-<tr><th>Placa</th><td>${val(d.placa)}</td></tr>
-<tr><th>CPF/CNPJ</th><td>${val(d.documento)}</td></tr>
-</table>
+${senatranTopo(d)}
 <input class="t" type="radio" name="aba" id="t1" checked><input class="t" type="radio" name="aba" id="t2"><input class="t" type="radio" name="aba" id="t3">
 <div class="tabs"><label for="t1">Dados do Veículo</label><label for="t2">Indicadores de Situação do Veículo</label><label for="t3">CSV E ENDEREÇO</label></div>
 <div class="painel" id="p1"><table class="dados">${veiculo}</table></div>
@@ -12799,15 +12884,24 @@ async function senatranConsultar(placa) {
   const dados = senatranMontarDados(placa, dd, sen);
   if (!dados.renavam && !dados.nome)
     return { status: 422, erro: 'Placa sem dados nas bases consultadas. Nada foi cobrado.' };
-  // Comunicação de venda ativa: o "Sim" vira link para o PDF da Consulta do
-  // Comunicação de Venda (guardado no pdf_cache pelo chamador, com este token).
-  let comunicadoPdf = null, comunicadoToken = null;
-  if (dados.comunicacao === 'Sim') {
-    comunicadoPdf = await senatranComunicadoPdf(placa, dados);
-    if (comunicadoPdf) comunicadoToken = crypto.randomBytes(32).toString('hex');
-  }
-  const enderecos = await senatranEnderecos(dados.documento);
-  return { html: senatranHtml(dados, codigo, comunicadoToken, enderecos), temEndereco: !!enderecos?.length, temCodigo: !!codigo, fontes: { dd: !!dd, sen: !!sen }, comunicadoPdf, comunicadoToken };
+  // Cada "Sim" com detalhe vira link para um anexo no pdf_cache (o PDF da
+  // comunicação de venda e as páginas de RENAJUD/RENAINF), gravado pelo chamador.
+  const [comunicadoPdf, ocorrenciasRenajud, multasRenainf, enderecos] = await Promise.all([
+    dados.comunicacao === 'Sim' ? senatranComunicadoPdf(placa, dados) : null,
+    dados.renajud === 'Sim' ? senatranRenajud(placa) : null,
+    dados.renainf === 'Sim' ? senatranRenainf(placa) : null,
+    senatranEnderecos(dados.documento),
+  ]);
+  const anexos = [], links = {};
+  const anexar = (chave, rota, buffer) => {
+    const token = crypto.randomBytes(32).toString('hex');
+    anexos.push({ token, buffer });
+    links[chave] = `/api/${rota}/${token}`;
+  };
+  if (comunicadoPdf) anexar('comunicacao', 'pdf', comunicadoPdf);
+  if (ocorrenciasRenajud) anexar('renajud', 'html', Buffer.from(senatranDetalheHtml(dados, 'Restrições Judiciais RENAJUD', senatranSecoesRenajud(ocorrenciasRenajud)), 'utf8'));
+  if (multasRenainf) anexar('renainf', 'html', Buffer.from(senatranDetalheHtml(dados, 'Infrações RENAINF', senatranSecoesRenainf(multasRenainf)), 'utf8'));
+  return { html: senatranHtml(dados, codigo, links, enderecos), anexos, temEndereco: !!enderecos?.length, temCodigo: !!codigo, fontes: { dd: !!dd, sen: !!sen } };
 }
 
 // ── Numero ATPVe v2 (host novo da Placa Fácil, servico "Número ATPVe") ───────
@@ -14335,16 +14429,14 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
          VALUES ($1,$2,$3,$4,'success',$5,$6,'html') RETURNING id`,
         [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
       );
+      // Anexos primeiro e o relatório por último: histórico e reenvio pegam o
+      // registro mais novo do pdf_cache.
       const token = crypto.randomBytes(32).toString('hex');
-      await pool.query(
-        `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
-        [qRow.rows[0].id, userId, token, Buffer.from(cons.html, 'utf8').toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
-      ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
-      if (cons.comunicadoPdf) {
+      for (const a of [...cons.anexos, { token, buffer: Buffer.from(cons.html, 'utf8') }]) {
         await pool.query(
           `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
-          [qRow.rows[0].id, userId, cons.comunicadoToken, cons.comunicadoPdf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
-        ).catch(e => console.error('Erro ao salvar pdf_cache (comunicação de venda):', e.message));
+          [qRow.rows[0].id, userId, a.token, a.buffer.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+        ).catch(e => console.error('Erro ao salvar pdf_cache (SENATRAN):', e.message));
       }
 
       await notifyAdminNewQuery(user, service, price, { placa });

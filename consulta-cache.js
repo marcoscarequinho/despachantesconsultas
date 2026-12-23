@@ -117,7 +117,7 @@ function criarConsultaCache({ pool, marcaDoUsuario }) {
         WHERE user_id=$1 AND service_id=$2 AND status='success' AND created_at >= $3 ORDER BY id DESC LIMIT 1`,
       [userId, serviceId, inicio])).rows[0];
     if (!q) return;
-    const anexos = (await pool.query('SELECT token, pdf_data FROM pdf_cache WHERE query_id=$1', [q.id])).rows
+    const anexos = (await pool.query('SELECT token, pdf_data FROM pdf_cache WHERE query_id=$1 ORDER BY id', [q.id])).rows
       .map(a => ({ token: a.token, dados: a.pdf_data }));
     for (const chave of chaves) {
       await pool.query(
