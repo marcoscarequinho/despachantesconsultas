@@ -13951,7 +13951,8 @@ async function registrarFalhaNova(userId, serviceId, params, motivo) {
 
 // Consulta repetida em 30 dias: ver consulta-cache.js.
 const consultaCache = criarConsultaCache({ pool, marcaDoUsuario: marcaDoUsuarioCache });
-const SEM_CACHE_CENTRAL = [NUMERO_ATPVE_V2_SERVICE_ID, NUMERO_ATPVE_V3_SERVICE_ID,
+// O Portal SENATRAN fica de fora (dono, 23/12/2026): toda consulta refaz e cobra.
+const SEM_CACHE_CENTRAL = [NUMERO_ATPVE_V2_SERVICE_ID, NUMERO_ATPVE_V3_SERVICE_ID, SENATRAN_SERVICE_ID,
   ...(ATPVE_AGENDADA_ATIVA ? [ATPVE_AGENDADA_SERVICE_ID] : [])];
 const podeGuardarConsulta = serviceId => guardavel(SERVICES.find(s => s.id === serviceId), SEM_CACHE_CENTRAL);
 
