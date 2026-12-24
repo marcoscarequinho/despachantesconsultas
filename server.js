@@ -451,6 +451,9 @@ const PLACAFACIL_CUSTOS = {
   'Bin Placa': 0.09, // dono, 17/11/2026 (host novo, facilplacaa.com.br)
   'Número ATPVe': 2.30, // dono, 21/12/2026 (numero-atpve-v2 e 1ª leitura da Reemissão da ATPVe)
   'Número ATPVe V2': 2.30, // dono, 21/12/2026 (numero-atpve-v3)
+  'Base Estadual V2': 0.60, // dono, 24/12/2026 (base-estadual)
+  'Crlv RJ remissao': 17.00, // dono, 24/12/2026 (crlv-rj-reemissao-v3)
+  'Endereco Proprietario-base renavam': 0.60, // dono, 24/12/2026 (endereco-proprietario-renavam)
 };
 const PLACAFACIL_CUSTO_CONSULTA = PLACAFACIL_CUSTOS.codigo_seguranca; // o que a tela do admin mostra
 let placaFacilAvisoEm = 0; // último aviso de chave/conta recusada ao ADMIN_PHONE
