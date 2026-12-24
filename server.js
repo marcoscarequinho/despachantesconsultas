@@ -9252,22 +9252,29 @@ async function fetchAndExtractAtpveFromConsultasFacil(placa) {
 // extractAtpveRelatorioV2. Sem o número da ATPVe no resultado, lança erro (e a
 // próxima fonte é tentada).
 async function fetchAndExtractAtpveFromV2(placa, tag) {
-  // v3 (mais completo) e v2 rodam juntos (10/12/2026, dono); o v3 manda, o v2 só preenche o que faltar.
+  // Uma chamada paga por placa (24/12/2026, dono): antes o v3 e o v2 rodavam
+  // juntos e os dois eram cobrados, sem o v2 acrescentar campo nenhum. Agora vale
+  // primeiro o que já está guardado de qualquer um dos dois; sem guardado, o v3
+  // (mais completo), e o v2 só se o v3 não entregar o número.
   const etiqueta = 'Número ATPVe (' + (tag || 'ATPVe com Comunicação de Venda') + ')';
-  const ler = async (opts, rotulo) => {
-    const r = await consultarNumeroAtpveV2(placa, etiqueta, opts);
-    if (!r.pdfBuf) throw new Error(rotulo + ': ' + (r.erro || 'sem resultado'));
-    return extractAtpveFieldsFromPdf(r.pdfBuf);
-  };
-  const [v3, v2] = await Promise.allSettled([ler({ servico: NUMERO_ATPVE_V3_SERVICO }, 'Numero ATPVe v3'), ler({}, 'Numero ATPVe v2')]);
-  if (v3.status === 'rejected') console.error(`[${tag}] ${placa}: ${v3.reason?.message}`);
-  if (v2.status === 'rejected') console.error(`[${tag}] ${placa}: ${v2.reason?.message}`);
-  const fields = {};
-  for (const r of [v2, v3]) // v3 por último = prevalece, mas valor vazio não apaga o do v2
-    if (r.status === 'fulfilled')
-      for (const [k, v] of Object.entries(r.value || {})) if (v !== undefined && v !== null && String(v).trim() !== '') fields[k] = v;
-  if (!fields.numeroatpve) throw new Error('Numero ATPVe v2/v3: resultado sem o número da ATPVe');
-  return fields;
+  for (const servico of [NUMERO_ATPVE_V3_SERVICO, NUMERO_ATPVE_V2_SERVICO]) {
+    const guardado = await numeroAtpveAnterior(placa, servico, etiqueta);
+    if (!guardado) continue;
+    const fields = await extractAtpveFieldsFromPdf(guardado);
+    if (fields.numeroatpve) return fields;
+  }
+  for (const [servico, rotulo] of [[NUMERO_ATPVE_V3_SERVICO, 'Numero ATPVe v3'], [NUMERO_ATPVE_V2_SERVICO, 'Numero ATPVe v2']]) {
+    try {
+      const r = await consultarNumeroAtpveV2(placa, etiqueta, { servico });
+      if (!r.pdfBuf) throw new Error(r.erro || 'sem resultado');
+      const fields = await extractAtpveFieldsFromPdf(r.pdfBuf);
+      if (fields.numeroatpve) return fields;
+      throw new Error('resultado sem o número da ATPVe');
+    } catch (e) {
+      console.error(`[${tag}] ${placa}: ${rotulo}: ${e.message}`);
+    }
+  }
+  throw new Error('Numero ATPVe v2/v3: resultado sem o número da ATPVe');
 }
 
 // Fontes do número da ATPVe, em ordem: Numero ATPVe v2 (só com { v2: true }),
