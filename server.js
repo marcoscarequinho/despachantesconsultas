@@ -2547,6 +2547,30 @@ async function initDB() {
       verificado_em TIMESTAMPTZ
     );
   `);
+  // Saldo da Infosimples: vem da própria API (/api/admin/account). O consumo
+  // guarda o preço que ela informa em cada resposta (header.price).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS infosimples_saldo (
+      id                INTEGER PRIMARY KEY,
+      saldo             NUMERIC(12,2),
+      lido_em           TIMESTAMPTZ,
+      alerta_abaixo     NUMERIC(12,2) NOT NULL DEFAULT 20,
+      alerta_enviado_em TIMESTAMPTZ,
+      ultimo_erro       TEXT,
+      erro_em           TIMESTAMPTZ
+    );
+  `);
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS infosimples_consumo (
+      id         SERIAL PRIMARY KEY,
+      user_id    INTEGER,
+      service_id VARCHAR(120) NOT NULL,
+      codigo     INTEGER,
+      custo      NUMERIC(10,4) NOT NULL DEFAULT 0,
+      cobrado    NUMERIC(10,2) NOT NULL DEFAULT 0,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
   // Saldo pré-pago do CRDD: o valor vem do próprio portal (cabeçalho "Saldo: R$ …"),
   // então é leitura e não estimativa. Aqui ficam o último valor lido e o alerta.
   await pool.query(`
@@ -11053,10 +11077,11 @@ const DIRECTDATA_REUSO_DIAS = 30;
 const chaveDirectData = (endpoint, query) => crypto.createHash('sha256').update(JSON.stringify([endpoint,
   Object.keys(query).sort().map(k => [k, String(query[k]).toUpperCase().replace(/[\s.\-/]/g, '')])])).digest('hex');
 
-async function chamarDirectData(endpoint, query) {
+// semCache: não lê o guardado (o Portal SENATRAN busca tudo de novo), mas guarda.
+async function chamarDirectData(endpoint, query, { semCache = false } = {}) {
   if (!DIRECTDATA_TOKEN) throw Object.assign(new Error('DIRECTDATA_TOKEN ausente'), { semChave: true });
   const chave = chaveDirectData(endpoint, query);
-  try {
+  if (!semCache) try {
     const { rows: [c] } = await pool.query(
       `SELECT dados FROM directdata_cache WHERE chave=$1 AND created_at > NOW() - make_interval(days => $2)`,
       [chave, DIRECTDATA_REUSO_DIAS]);
@@ -12457,7 +12482,7 @@ async function senatranPortal(placa) {
 async function senatranVeicularNacional(placa) {
   const svc = DIRECTDATA_SVCS['dd-veicular-nacional'];
   try {
-    const resp = await chamarDirectData(svc.endpoint, { Placa: placa });
+    const resp = await chamarDirectData(svc.endpoint, { Placa: placa }, { semCache: true });
     const meta = resp.json?.metaDados || {};
     await registrarConsumoDirectData({ serviceId: SENATRAN_SERVICE_ID, svc, meta, custo: meta.resultadoId === 1 ? svc.custo : 0 });
     return meta.resultadoId === 1 ? (resp.json?.retorno || null) : null;
@@ -12749,7 +12774,7 @@ async function senatranEnderecos(documento) {
 async function senatranRenajud(placa) {
   const svc = DIRECTDATA_SVCS['dd-renajud'];
   try {
-    const resp = await chamarDirectData(svc.endpoint, { Placa: placa });
+    const resp = await chamarDirectData(svc.endpoint, { Placa: placa }, { semCache: true });
     const meta = resp.json?.metaDados || {};
     await registrarConsumoDirectData({ serviceId: SENATRAN_SERVICE_ID, svc, meta, custo: meta.resultadoId === 1 ? svc.custo : 0 });
     const oc = meta.resultadoId === 1 ? resp.json?.retorno?.ocorrencias : null;
@@ -18640,6 +18665,8 @@ async function consultaInfosimples(req, res) {
       return res.status(502).json({ error: 'Erro ao consultar a API. Tente novamente.' });
     }
 
+    await registrarInfosimples(req.user.id, service.id, price, apiData);
+
     if (!apiData || apiData.code !== 200) {
       const errMsg = (apiData && (apiData.errors?.[0] || apiData.code_message)) || `Erro HTTP ${apiRes.status}.`;
       console.error(`Erro API Infosimples [${serviceId}] code ${apiData?.code}: ${errMsg}`);
@@ -18954,6 +18981,102 @@ app.put('/api/admin/access-codes/:id/toggle', requireAuth, requireSuperAdmin, as
   } catch {
     res.status(500).json({ error: 'Erro interno.' });
   }
+});
+
+// ── Saldo da Infosimples ─────────────────────────────────────────────────────
+// GET /api/admin/account devolve o saldo real (não é estimativa). O token vai
+// na URL: nunca logar a URL. A resposta traz nome e CPF do titular, que não
+// são guardados.
+const INFOSIMPLES_CONTA_URL = 'https://api.infosimples.com/api/admin/account';
+const reaisInf = n => `R$ ${Number(n).toFixed(2).replace('.', ',')}`;
+
+// Lê o saldo, guarda e avisa o ADMIN_PHONE uma vez quando fica abaixo do
+// alerta (o aviso rearma quando o saldo volta para cima).
+async function conferirSaldoInfosimples() {
+  if (!INFOSIMPLES_TOKEN) throw new Error('INFOSIMPLES_TOKEN não está configurado no servidor.');
+  const r = await fetch(`${INFOSIMPLES_CONTA_URL}?${new URLSearchParams({ token: INFOSIMPLES_TOKEN })}`, { signal: AbortSignal.timeout(15000) });
+  const j = await r.json().catch(() => null);
+  const saldo = j?.code === 200 ? Number(j.data?.[0]?.balance ?? NaN) : NaN;
+  if (!Number.isFinite(saldo)) throw new Error(j?.errors?.[0] || j?.code_message || `Erro HTTP ${r.status}.`);
+  await pool.query('INSERT INTO infosimples_saldo (id) VALUES (1) ON CONFLICT (id) DO NOTHING');
+  const { rows: [s] } = await pool.query('UPDATE infosimples_saldo SET saldo=$1, lido_em=NOW() WHERE id=1 RETURNING alerta_abaixo, alerta_enviado_em', [saldo]);
+  const limite = parseFloat(s.alerta_abaixo);
+  if (saldo >= limite) {
+    if (s.alerta_enviado_em) await pool.query('UPDATE infosimples_saldo SET alerta_enviado_em=NULL WHERE id=1');
+  } else {
+    const claim = await pool.query('UPDATE infosimples_saldo SET alerta_enviado_em=NOW() WHERE id=1 AND alerta_enviado_em IS NULL RETURNING id');
+    if (claim.rows.length && ADMIN_PHONE)
+      await sendWhatsApp(ADMIN_PHONE, `⚠️ *Saldo da Infosimples baixo*\n${reaisInf(saldo)} (alerta abaixo de ${reaisInf(limite)}). Adicione saldo no painel da Infosimples para a aba não parar.`).catch(() => {});
+  }
+  return saldo;
+}
+
+// Depois de cada consulta: guarda o que a Infosimples cobrou, a recusa da conta
+// (código 603: sem saldo ou bloqueada) e relê o saldo. Nunca derruba a consulta.
+async function registrarInfosimples(userId, serviceId, cobrado, apiData) {
+  try {
+    await pool.query('INSERT INTO infosimples_saldo (id) VALUES (1) ON CONFLICT (id) DO NOTHING');
+    const custo = apiData?.header?.billable ? (Number(apiData.header.price) || 0) : 0;
+    const ok = apiData?.code === 200;
+    if (ok || custo > 0) await pool.query(
+      'INSERT INTO infosimples_consumo (user_id, service_id, codigo, custo, cobrado) VALUES ($1,$2,$3,$4,$5)',
+      [userId, serviceId, apiData.code, custo, ok ? cobrado : 0]
+    );
+    if (ok) await pool.query('UPDATE infosimples_saldo SET ultimo_erro=NULL, erro_em=NULL WHERE id=1');
+    if (apiData?.code === 603) {
+      const msg = String(apiData.errors?.[0] || apiData.code_message || 'Conta recusada.').slice(0, 300);
+      // avisa só na primeira recusa, até uma consulta voltar a sair
+      const nova = await pool.query('UPDATE infosimples_saldo SET erro_em=NOW() WHERE id=1 AND erro_em IS NULL RETURNING id');
+      await pool.query('UPDATE infosimples_saldo SET ultimo_erro=$1, erro_em=COALESCE(erro_em, NOW()) WHERE id=1', [msg]);
+      if (nova.rows.length && ADMIN_PHONE)
+        await sendWhatsApp(ADMIN_PHONE, `🚨 *Infosimples recusou a consulta*\n${msg}\nA aba Infosimples não está saindo (o cliente não é cobrado).`).catch(() => {});
+    }
+    await conferirSaldoInfosimples();
+  } catch (e) { console.error('[infosimples] saldo:', e.message); }
+}
+
+app.get('/api/admin/infosimples', requireAuth, requireSuperAdmin, async (req, res) => {
+  try {
+    await ensureDbReady();
+    let erroLeitura = null;
+    try { await conferirSaldoInfosimples(); } catch (e) { erroLeitura = e.message; }
+    await pool.query('INSERT INTO infosimples_saldo (id) VALUES (1) ON CONFLICT (id) DO NOTHING');
+    const { rows: [s] } = await pool.query('SELECT saldo::float AS saldo, lido_em, alerta_abaixo::float AS alerta_abaixo, alerta_enviado_em, ultimo_erro, erro_em FROM infosimples_saldo WHERE id=1');
+    const dia = "date_trunc('day', NOW() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'";
+    const mes = "date_trunc('month', NOW() AT TIME ZONE 'America/Sao_Paulo') AT TIME ZONE 'America/Sao_Paulo'";
+    const { rows: [t] } = await pool.query(`
+      SELECT COUNT(*) FILTER (WHERE created_at >= ${dia})::int AS hoje_n,
+             COALESCE(SUM(custo)   FILTER (WHERE created_at >= ${dia}),0)::float AS hoje_custo,
+             COALESCE(SUM(cobrado) FILTER (WHERE created_at >= ${dia}),0)::float AS hoje_receita,
+             COUNT(*)::int AS mes_n,
+             COALESCE(SUM(custo),0)::float AS mes_custo,
+             COALESCE(SUM(cobrado),0)::float AS mes_receita
+        FROM infosimples_consumo WHERE created_at >= ${mes}`);
+    const { rows } = await pool.query(`
+      SELECT c.id, c.created_at, c.service_id, c.codigo, c.custo::float AS custo, c.cobrado::float AS cobrado,
+             u.name AS cliente, u.email
+        FROM infosimples_consumo c LEFT JOIN users u ON u.id = c.user_id
+       ORDER BY c.id DESC LIMIT 50`);
+    const nomes = new Map(SERVICES_V3.map(x => [x.id, `${x.group} — ${x.name}`]));
+    res.json({
+      saldo: s.saldo, lidoEm: s.lido_em, alertaAbaixo: s.alerta_abaixo, alertaEnviadoEm: s.alerta_enviado_em,
+      ultimoErro: s.ultimo_erro, erroEm: s.erro_em, erroLeitura,
+      hoje: { n: t.hoje_n, custo: t.hoje_custo, receita: t.hoje_receita },
+      mes: { n: t.mes_n, custo: t.mes_custo, receita: t.mes_receita },
+      consultas: rows.map(c => ({ ...c, servico: nomes.get(c.service_id) || c.service_id })),
+    });
+  } catch (e) { console.error('[admin/infosimples] erro:', e.message); res.status(500).json({ error: 'Erro ao carregar o saldo da Infosimples.' }); }
+});
+
+app.post('/api/admin/infosimples/alerta', requireAuth, requireSuperAdmin, async (req, res) => {
+  const v = Number(String(req.body?.alertaAbaixo ?? '').replace(',', '.'));
+  if (!Number.isFinite(v) || v < 0 || v > 1e6) return res.status(400).json({ error: 'Valor do alerta inválido.' });
+  try {
+    await ensureDbReady();
+    await pool.query('INSERT INTO infosimples_saldo (id) VALUES (1) ON CONFLICT (id) DO NOTHING');
+    await pool.query('UPDATE infosimples_saldo SET alerta_abaixo=$1, alerta_enviado_em=NULL WHERE id=1', [v]);
+    res.json({ ok: true });
+  } catch (e) { console.error('[admin/infosimples/alerta] erro:', e.message); res.status(500).json({ error: 'Erro ao salvar.' }); }
 });
 
 // ── Consulta avulsa (pública, paga por PIX — sem cadastro) ────────────────────
@@ -27466,7 +27589,13 @@ app.get('/api/cron/crlv-agendado-status', async (req, res) => {
     let crdd = null;
     try { crdd = await runCrddPendingCheck(); }
     catch (e) { console.error('Erro na checagem de ATPVe Rio v2:', e.message); crdd = { erro: e.message }; }
-    res.json({ success: true, ...result, vistocar, assinafy, assinOnline, datacred, crdd });
+    // Saldo da Infosimples (alerta de saldo baixo) — mesma carona.
+    let infosimples = null;
+    if (INFOSIMPLES_TOKEN) {
+      try { infosimples = await conferirSaldoInfosimples(); }
+      catch (e) { console.error('[infosimples] saldo:', e.message); }
+    }
+    res.json({ success: true, ...result, vistocar, assinafy, assinOnline, datacred, crdd, infosimples });
   } catch (err) {
     console.error('Erro no cron crlv-agendado-status:', err.message);
     res.status(500).json({ error: err.message });

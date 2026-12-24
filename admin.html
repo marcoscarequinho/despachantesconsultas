@@ -139,6 +139,9 @@
     <div class="nav-item" data-section="crdd" onclick="showSection('crdd')">
       <span class="text-lg">📝</span> Saldo CRDD (ATPVe Rio v2)
     </div>
+    <div class="nav-item" data-section="infosimples" onclick="showSection('infosimples')">
+      <span class="text-lg">🧾</span> Saldo Infosimples
+    </div>
     <div class="nav-item" data-section="video" onclick="showSection('video')">
       <span class="text-lg">🎬</span> Vídeo de Apresentação
     </div>
@@ -1031,6 +1034,7 @@
     <section id="section-placafacil" class="admin-section hidden space-y-4"></section>
     <!-- ── SALDO CRDD / ATPVe RIO V2 (conteúdo montado por assets/admin-crdd.js) ── -->
     <section id="section-crdd" class="admin-section hidden space-y-4"></section>
+    <section id="section-infosimples" class="admin-section hidden space-y-4"></section>
     <section id="section-atpve-agendada" class="admin-section hidden space-y-4"></section>
 
     <!-- ── VÍDEO DE APRESENTAÇÃO ─────────────────────────────────────────────── -->
@@ -1522,7 +1526,7 @@ const fmt = v => 'R$ ' + parseFloat(v||0).toLocaleString('pt-BR',{minimumFractio
 const fmtDate = s => { const d=new Date(s); return d.toLocaleDateString('pt-BR')+' '+d.toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'}); };
 
 let allUsers = [], allTx = [], allQueries = [], allServices = [], allManualQueries = [];
-const sectionTitles = { dashboard:'Dashboard', users:'Usuários', finance:'Financeiro', queries:'Consultas', services:'Serviços', manual:'Pedidos Manuais', 'api-keys':'Chaves de API', 'avulsas':'Consultas Avulsas', 'api-cobrancas':'Cobranças API', 'assinantes':'Lista de Assinantes Cadastrados', 'atpve':'Pedidos de ATPV-e', 'novas':'Consultas Novas (ATPV-e)', 'cancelamentos':'Cancelamentos ATPV-e','pos-pago':'Clientes Pós-pago', revendedores:'Parceiros', directdata:'Saldo DirectData', consultasfacil:'Saldo Consultas Fácil', dcrpre:'Saldo DataCred pré-pago', placafacil:'Saldo Placa Fácil', crdd:'Saldo CRDD (ATPVe Rio v2)', video:'Vídeo de Apresentação', mensagens:'Mensagens de clientes' };
+const sectionTitles = { dashboard:'Dashboard', users:'Usuários', finance:'Financeiro', queries:'Consultas', services:'Serviços', manual:'Pedidos Manuais', 'api-keys':'Chaves de API', 'avulsas':'Consultas Avulsas', 'api-cobrancas':'Cobranças API', 'assinantes':'Lista de Assinantes Cadastrados', 'atpve':'Pedidos de ATPV-e', 'novas':'Consultas Novas (ATPV-e)', 'cancelamentos':'Cancelamentos ATPV-e','pos-pago':'Clientes Pós-pago', revendedores:'Parceiros', directdata:'Saldo DirectData', consultasfacil:'Saldo Consultas Fácil', dcrpre:'Saldo DataCred pré-pago', placafacil:'Saldo Placa Fácil', crdd:'Saldo CRDD (ATPVe Rio v2)', infosimples:'Saldo Infosimples',video:'Vídeo de Apresentação', mensagens:'Mensagens de clientes' };
 
 function toast(msg, type='success') {
   const el = document.getElementById('toast');
@@ -1563,6 +1567,7 @@ function showSection(id) {
   if (id === 'dcrpre') loadDcrPre();
   if (id === 'placafacil') loadPlacaFacil();
   if (id === 'crdd') loadCrdd();
+  if (id === 'infosimples') loadInfosimples();
   if (id === 'atpve-agendada') loadAtpveAgendada();
   if (id === 'mensagens') loadMensagensAdmin();
   if (id === 'video') loadVideoApresentacao();
@@ -1592,6 +1597,7 @@ function refreshCurrentSection() {
   if (id === 'dcrpre') loadDcrPre();
   if (id === 'placafacil') loadPlacaFacil();
   if (id === 'crdd') loadCrdd();
+  if (id === 'infosimples') loadInfosimples();
   if (id === 'atpve-agendada') loadAtpveAgendada();
   if (id === 'mensagens')     loadMensagensAdmin();
 }
@@ -4054,6 +4060,7 @@ init();
 <script src="/assets/admin-dcrpre.js"></script>
 <script src="/assets/admin-placafacil.js"></script>
 <script src="/assets/admin-crdd.js"></script>
+<script src="/assets/admin-infosimples.js"></script>
 <script src="/assets/admin-atpve-agendada.js"></script>
 </body>
 </html>
