@@ -2649,6 +2649,15 @@ async function initDB() {
     );
   `);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_directdata_consumo_data ON directdata_consumo(created_at);`);
+  // Respostas guardadas por fonte e dados (ver chamarDirectData).
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS directdata_cache (
+      chave      VARCHAR(64) PRIMARY KEY,
+      endpoint   VARCHAR(120) NOT NULL,
+      dados      TEXT NOT NULL,
+      created_at TIMESTAMPTZ DEFAULT NOW()
+    );
+  `);
   await pool.query(`
     CREATE TABLE IF NOT EXISTS directdata_saldo (
       id                INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -11036,13 +11045,38 @@ function montarConsultaDirectData(svc, params) {
   return { erro: 'Entrada não suportada para essa consulta.' };
 }
 
+// Cache por fonte (24/12/2026, dono): resposta com Sucesso vale 30 dias para os
+// mesmos dados, em qualquer consulta que use a fonte (inclusive as compostas,
+// como o Portal SENATRAN, que fica fora do cache central e pagava de novo a cada
+// vez). A guardada volta com metaDados.doCache: não é chamada nova nem consumo.
+const DIRECTDATA_REUSO_DIAS = 30;
+const chaveDirectData = (endpoint, query) => crypto.createHash('sha256').update(JSON.stringify([endpoint,
+  Object.keys(query).sort().map(k => [k, String(query[k]).toUpperCase().replace(/[\s.\-/]/g, '')])])).digest('hex');
+
 async function chamarDirectData(endpoint, query) {
   if (!DIRECTDATA_TOKEN) throw Object.assign(new Error('DIRECTDATA_TOKEN ausente'), { semChave: true });
+  const chave = chaveDirectData(endpoint, query);
+  try {
+    const { rows: [c] } = await pool.query(
+      `SELECT dados FROM directdata_cache WHERE chave=$1 AND created_at > NOW() - make_interval(days => $2)`,
+      [chave, DIRECTDATA_REUSO_DIAS]);
+    if (c) {
+      const json = JSON.parse(c.dados);
+      json.metaDados.doCache = true;
+      return { status: 200, json, texto: c.dados };
+    }
+  } catch (e) { console.error('[directdata] erro ao ler o cache:', e.message); }
   const qs = new URLSearchParams({ ...query, TOKEN: DIRECTDATA_TOKEN });
   const r = await fetch(`${DIRECTDATA_BASE_URL}/${endpoint}?${qs}`, { signal: AbortSignal.timeout(120000) });
   const texto = await r.text();
   let json = null;
   try { json = JSON.parse(texto); } catch {}
+  if (r.ok && json?.metaDados?.resultadoId === 1) {
+    await pool.query(
+      `INSERT INTO directdata_cache (chave, endpoint, dados) VALUES ($1,$2,$3)
+       ON CONFLICT (chave) DO UPDATE SET dados=EXCLUDED.dados, created_at=NOW()`,
+      [chave, endpoint, texto]).catch(e => console.error('[directdata] erro ao guardar o cache:', e.message));
+  }
   return { status: r.status, json, texto };
 }
 
@@ -12162,6 +12196,7 @@ async function saldoDirectData() {
 // Grava a chamada e, se o saldo estimado cruzou o limite, avisa o ADMIN_PHONE
 // uma vez — o aviso só rearma quando o admin informa um saldo novo.
 async function registrarConsumoDirectData({ serviceId, svc, meta, custo, queryId, userId }) {
+  if (meta?.doCache) return; // veio do nosso cache: a DirectData não foi chamada
   try {
     await pool.query(
       `INSERT INTO directdata_consumo (service_id, endpoint, custo, resultado_id, resultado, consulta_uid, query_id, user_id)
@@ -20575,6 +20610,8 @@ app.get('/api/cron/pix-reconcile', async (req, res) => {
     await garantirWebhookRecebidasZapi().catch(e => console.error('[zapi] webhook recebidas:', e.message));
     await conferirPedidosWhats().catch(e => console.error('[whatsapp] conferir pedidos:', e.message));
     await consultaCache.limpar().catch(e => console.error('[consulta-cache] limpeza:', e.message));
+    await pool.query(`DELETE FROM directdata_cache WHERE created_at < NOW() - make_interval(days => $1)`, [DIRECTDATA_REUSO_DIAS])
+      .catch(e => console.error('[directdata] limpeza do cache:', e.message));
     const result = await runPixReconcile();
     res.json({ success: true, ...result });
   } catch (err) {
