@@ -12624,6 +12624,7 @@ function senatranMontarDados(placa, dd, sen) {
     placa,
     renavam: renavam ? renavam.padStart(11, '0') : '',
     chassi: pick(s.chassi, v.chassi).toUpperCase(),
+    uf: pick(s.ufJurisdicao, v.uf).toUpperCase(),
     documento: senatranFmtDoc(pick(p.documento, dd?.documento)),
     nome: pick(p.nome, dd?.proprietario).toUpperCase(),
     tipo: pick(s.tipoVeiculo, v.tipo).toUpperCase(),
@@ -12841,6 +12842,7 @@ function senatranHtml(d, codigo, links, contato) {
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   const veiculo = [
     linha('Placa Atual:', val(d.placa)),
+    linha('UF de Origem:', val(d.uf)),
     linha('Código RENAVAM:', val(d.renavam)),
     linha('Chassi:', val(d.chassi)),
     linha('CPF/CNPJ do Proprietário:', val(d.documento)),
