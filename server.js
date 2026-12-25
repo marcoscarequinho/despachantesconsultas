@@ -4135,11 +4135,12 @@ function partesDaExtensao(d) {
   return pais.length === 2 && ['com', 'net', 'org', 'co', 'gov', 'edu'].includes(p[p.length - 2]) ? 2 : 1;
 }
 // "com.br" sozinho passa na forma, mas é só a extensão: falta o nome.
-// consultas.etc.br é nosso: dele só vale um nome de um nível (o subdomínio do
-// parceiro), nunca a raiz.
-const dominioValido = d => (d === SUBDOMINIO_BASE || d.endsWith(`.${SUBDOMINIO_BASE}`))
+// consultas.etc.br é nosso: a raiz vale só quando o admin a dá a um parceiro
+// (dono, 25/12/2026); o parceiro, no painel, não a pede (a rota do PIX dele
+// recusa o que termina nela). Abaixo dela, só um nome de um nível.
+const dominioValido = d => d === SUBDOMINIO_BASE || (d.endsWith(`.${SUBDOMINIO_BASE}`)
   ? ehSubdominioNosso(d)
-  : DOMINIO_RE.test(d) && d.split('.').length > partesDaExtensao(d);
+  : DOMINIO_RE.test(d) && d.split('.').length > partesDaExtensao(d));
 // Mais que "nome + extensão" é subdomínio.
 const ehSubdominio = d => String(d).split('.').length > partesDaExtensao(d) + 1;
 
