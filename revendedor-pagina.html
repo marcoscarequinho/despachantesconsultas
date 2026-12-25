@@ -204,6 +204,8 @@ async function carregar() {
     }
     $('carregando').classList.add('hidden');
     $('pagina').classList.remove('hidden');
+    // Pop-up do WhatsApp, o mesmo da home; só depois de o parceiro existir.
+    if (!d.aguardandoDominio) document.body.append(Object.assign(document.createElement('script'), { src: '/assets/popup-whats.js' }));
   } catch {
     $('carregando').classList.add('hidden');
     $('nao-encontrada').classList.remove('hidden');
