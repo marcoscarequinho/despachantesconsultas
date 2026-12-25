@@ -4084,6 +4084,36 @@ app.put('/api/reseller/consultas/:serviceId', requireAuth, requireReseller, asyn
   }
 });
 
+// "Adicionar todas" (25/12/2026, dono): põe na página o que ainda não está,
+// pelo preço do site (ou pelo custo dele, se for maior). O que já tem preço do
+// parceiro não muda.
+app.post('/api/reseller/consultas', requireAuth, requireReseller, async (req, res) => {
+  try {
+    const fora = (await consultasDoParceiro(req.user.id)).filter(c => !c.na_pagina);
+    const r = await pool.query(
+      `INSERT INTO parceiro_consultas (parceiro_id, service_id, preco)
+       SELECT $1, t.service_id, t.preco FROM unnest($2::text[], $3::numeric[]) AS t(service_id, preco)
+       ON CONFLICT (parceiro_id, service_id) DO NOTHING`,
+      [req.user.id, fora.map(c => c.id), fora.map(c => Math.min(PRECO_PARCEIRO_MAX, Math.max(c.catalogo, c.custo)))]
+    );
+    res.json({ success: true, adicionadas: r.rowCount });
+  } catch (err) {
+    console.error('Erro ao adicionar todas as consultas do parceiro:', err.message);
+    res.status(500).json({ error: 'Erro interno.' });
+  }
+});
+
+// "Remover todas": esvazia a página. As ocultas continuam ocultas.
+app.delete('/api/reseller/consultas', requireAuth, requireReseller, async (req, res) => {
+  try {
+    const r = await pool.query('DELETE FROM parceiro_consultas WHERE parceiro_id=$1', [req.user.id]);
+    res.json({ success: true, removidas: r.rowCount });
+  } catch (err) {
+    console.error('Erro ao remover todas as consultas do parceiro:', err.message);
+    res.status(500).json({ error: 'Erro interno.' });
+  }
+});
+
 app.delete('/api/reseller/consultas/:serviceId', requireAuth, requireReseller, async (req, res) => {
   try {
     await pool.query('DELETE FROM parceiro_consultas WHERE parceiro_id=$1 AND service_id=$2', [req.user.id, req.params.serviceId]);
