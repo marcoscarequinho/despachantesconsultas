@@ -26919,7 +26919,7 @@ const BROADCAST_CAMPANHA_CONSULTAR = {
   semVideo: true,
   imagem: path.join(__dirname, 'assets', 'promo-consultar-whatsapp.jpg'),
   legenda:
-`PARA VOCÊ FAZER PARTE DESSE GRUPO SELETO DE PARCEIROS E INDICAR O SERVIÇO AO SEU CLIENTE É PRECISO QUE ESTEJA CADASTRADO NA NOSSA PLATAFORMA, USUARIOS JÁ CADASTRADO JÁ TEM SEU USO ATIVO É SÓ ENTRAR NO NUMERO 2299995-1574 E ENVIA UMA MENSAGEM COM ESSE COMANDO: @consultar
+`PARA VOCÊ FAZER PARTE DESSE GRUPO SELETO DE PARCEIROS E INDICAR O SERVIÇO AO SEU CLIENTE É PRECISO QUE ESTEJA CADASTRADO NA NOSSA PLATAFORMA, USUARIOS JÁ CADASTRADO JÁ TEM SEU USO ATIVO É SÓ ENTRAR NO NUMERO (21) 3955-6695 E ENVIA UMA MENSAGEM COM ESSE COMANDO: @consultar
 
 https://www.despachantesconsultas.com.br/`,
 };
@@ -27180,10 +27180,12 @@ const BROADCAST_OPTS_CONSULTAR_GERAL = { ...BROADCAST_OPTS_GERAL, canal: 'consul
 // Data de hoje no fuso de Brasilia (AAAA-MM-DD).
 const hojeBroadcast = () => new Date(Date.now() - TZ_BR_OFFSET_MS).toISOString().slice(0, 10);
 
-// Campanhas automaticas pausadas (dono, 17/12/2026): o WhatsApp restringiu o
-// numero novo depois do aviso em massa. Os crons voltam sozinhos nesta data; o
-// disparo manual do admin nao e afetado.
-const BROADCAST_VOLTA = '2026-12-26';
+// Campanhas automaticas pausadas. Desde 25/12/2026 (dono) a instancia da Z-API
+// e a do numero das consultas, (21) 3955-6695, e as campanhas continuam no
+// 22 99995-1574, que so tera API a partir de 04/01/2027. NAO religar antes de
+// os disparos usarem a instancia do 22: sairiam pelo numero das consultas. O
+// disparo manual do admin nao e afetado (sai pela instancia atual).
+const BROADCAST_VOLTA = '9999-12-31';
 
 // Trava contra execucao repetida do cron (a Vercel pode chamar duas vezes):
 // so um processo leva o disparo se o ultimo saiu ha mais de `minutos`.
@@ -27217,7 +27219,7 @@ async function cronBroadcast(req, res, opts, { inicio, cadenciaDias = 1, travaMi
   }
   try {
     if (hojeBroadcast() < BROADCAST_VOLTA)
-      return res.json({ success: true, skipped: `campanhas pausadas até ${BROADCAST_VOLTA}` });
+      return res.json({ success: true, skipped: 'campanhas pausadas até a API do número de campanhas ser configurada' });
     if (inicio) {
       const dias = Math.round((Date.parse(hojeBroadcast()) - Date.parse(inicio)) / 86400000);
       if (dias < 0) return res.json({ success: true, skipped: `disparos começam em ${inicio}` });
