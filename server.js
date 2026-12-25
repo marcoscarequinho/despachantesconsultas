@@ -3321,6 +3321,15 @@ app.get('/', async (req, res, next) => {
 // seguiria o da MC. Parceiro sem logo fica com o ícone padrão.
 app.get(['/favicon.ico', '/favicon-16x16.png', '/favicon-32x32.png', '/apple-touch-icon.png'], async (req, res, next) => {
   try {
+    // consultas.etc.br tem ícone próprio (o carro, sem o texto da logo, que
+    // some em 16px; dono, 25/12/2026). O .ico recebe o PNG de 32px.
+    if (normalizarDominio(hostDaRequisicao(req)) === SUBDOMINIO_BASE) {
+      const arquivo = req.path === '/favicon-16x16.png' ? 'consultas-favicon-16x16.png'
+        : req.path === '/apple-touch-icon.png' ? 'consultas-apple-touch-icon.png' : 'consultas-favicon-32x32.png';
+      res.set('Content-Type', 'image/png');
+      res.set('Cache-Control', 'public, max-age=3600');
+      return res.sendFile(path.join(__dirname, 'assets', arquivo), { cacheControl: false });
+    }
     const slug = await slugPorDominio(hostDaRequisicao(req));
     if (!slug) return next();
     const r = await pool.query(
