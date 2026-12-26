@@ -3176,6 +3176,18 @@ async function initDB() {
       PRIMARY KEY (parceiro_id, service_id)
     );
   `);
+  // manual=true é preço que o parceiro salvou na mão: "Adicionar todas" com
+  // margem não mexe nele (26/12/2026). Na criação da coluna, o que entrou pelo
+  // "Adicionar todas" antigo se reconhece pelo mesmo created_at em várias linhas
+  // (um INSERT só) sem nenhuma alteração depois.
+  const temManual = await pool.query(
+    `SELECT 1 FROM information_schema.columns WHERE table_name='parceiro_consultas' AND column_name='manual'`);
+  if (!temManual.rows.length) await pool.query(`
+    ALTER TABLE parceiro_consultas ADD COLUMN IF NOT EXISTS manual BOOLEAN NOT NULL DEFAULT true;
+    UPDATE parceiro_consultas SET manual=false
+     WHERE updated_at=created_at AND (parceiro_id, created_at) IN (
+       SELECT parceiro_id, created_at FROM parceiro_consultas GROUP BY 1, 2 HAVING COUNT(*) > 1);
+  `);
   // Consultas que o parceiro escondeu dos clientes dele (12/11/2026) — ver
   // ocultasDoClienteParceiro. Separada de parceiro_consultas porque dá para
   // esconder uma consulta que ele nem pôs preço.
@@ -4074,7 +4086,7 @@ app.put('/api/reseller/consultas/:serviceId', requireAuth, requireReseller, asyn
       return res.status(400).json({ error: `O preço não pode ser menor que o seu custo (${fmtMoneyBRL(custo)}).` });
     await pool.query(
       `INSERT INTO parceiro_consultas (parceiro_id, service_id, preco) VALUES ($1,$2,$3)
-       ON CONFLICT (parceiro_id, service_id) DO UPDATE SET preco=EXCLUDED.preco, updated_at=NOW()`,
+       ON CONFLICT (parceiro_id, service_id) DO UPDATE SET preco=EXCLUDED.preco, manual=true, updated_at=NOW()`,
       [req.user.id, svc.id, preco]
     );
     res.json({ success: true, preco, custo, ganho: Math.round((preco - custo) * 100) / 100 });
@@ -4084,19 +4096,37 @@ app.put('/api/reseller/consultas/:serviceId', requireAuth, requireReseller, asyn
   }
 });
 
-// "Adicionar todas" (25/12/2026, dono): põe na página o que ainda não está,
-// pelo preço do site (ou pelo custo dele, se for maior). O que já tem preço do
-// parceiro não muda.
+// "Adicionar todas" com margem de lucro (26/12/2026, dono): preço = custo do
+// parceiro + a margem em % (vazia = zero, ganho nenhum). Vale para o que ainda
+// não está na página e para o que entrou por este botão; o preço que o parceiro
+// salvou na mão (manual) não muda.
+const MARGEM_PARCEIRO_MAX = 1000;
+function lerMargemParceiro(valor) {
+  const t = String(valor ?? '').replace('%', '').trim().replace(',', '.');
+  if (!t) return 0;
+  const n = /^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN;
+  return n <= MARGEM_PARCEIRO_MAX ? n : null;
+}
+const precoComMargem = (custo, margem) =>
+  Math.min(PRECO_PARCEIRO_MAX, Math.round(custo * (100 + margem) + 1e-6) / 100);
+
 app.post('/api/reseller/consultas', requireAuth, requireReseller, async (req, res) => {
+  const margem = lerMargemParceiro(req.body?.margem);
+  if (margem === null)
+    return res.status(400).json({ error: `Margem inválida. Digite um número de 0 a ${MARGEM_PARCEIRO_MAX}.` });
   try {
-    const fora = (await consultasDoParceiro(req.user.id)).filter(c => !c.na_pagina);
+    const todas = await consultasDoParceiro(req.user.id);
+    // xmax = 0 só na linha inserida: separa as novas das que tiveram o preço refeito.
     const r = await pool.query(
-      `INSERT INTO parceiro_consultas (parceiro_id, service_id, preco)
-       SELECT $1, t.service_id, t.preco FROM unnest($2::text[], $3::numeric[]) AS t(service_id, preco)
-       ON CONFLICT (parceiro_id, service_id) DO NOTHING`,
-      [req.user.id, fora.map(c => c.id), fora.map(c => Math.min(PRECO_PARCEIRO_MAX, Math.max(c.catalogo, c.custo)))]
+      `INSERT INTO parceiro_consultas AS pc (parceiro_id, service_id, preco, manual)
+       SELECT $1, t.service_id, t.preco, false FROM unnest($2::text[], $3::numeric[]) AS t(service_id, preco)
+       ON CONFLICT (parceiro_id, service_id) DO UPDATE SET preco=EXCLUDED.preco, updated_at=NOW()
+         WHERE pc.manual = false AND pc.preco <> EXCLUDED.preco
+       RETURNING (xmax = 0) AS nova`,
+      [req.user.id, todas.map(c => c.id), todas.map(c => precoComMargem(c.custo, margem))]
     );
-    res.json({ success: true, adicionadas: r.rowCount });
+    const adicionadas = r.rows.filter(x => x.nova).length;
+    res.json({ success: true, margem, adicionadas, atualizadas: r.rows.length - adicionadas });
   } catch (err) {
     console.error('Erro ao adicionar todas as consultas do parceiro:', err.message);
     res.status(500).json({ error: 'Erro interno.' });

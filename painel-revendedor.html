@@ -497,9 +497,18 @@
       </div>
       <div class="flex flex-wrap items-center gap-3">
         <button id="btn-add-todas" onclick="adicionarTodas()" class="btn-primary !px-4 !py-2 text-sm">+ Adicionar todas as consultas</button>
+        <label class="flex items-center gap-2 text-sm text-gray-700">Margem de lucro
+          <input id="margem-todas" inputmode="decimal" placeholder="0" maxlength="7"
+            class="w-20 px-2 py-2 border border-gray-300 rounded-lg text-sm text-right focus:outline-none focus:ring-2 focus:ring-blue-500">
+          <span>%</span>
+        </label>
         <button id="btn-remover-todas" onclick="removerTodas()" class="bg-white border border-red-300 text-red-700 hover:bg-red-50 text-sm font-semibold px-4 py-2 rounded-lg">Remover todas</button>
-        <span class="text-xs text-gray-500">"Adicionar todas" usa o preço do site nas que ainda não estão na página; os preços que você já definiu não mudam.</span>
       </div>
+      <p class="text-xs text-gray-500 !mt-2">
+        Digite a sua margem (ex.: 5, 10, 20, 40) e clique em <strong>Adicionar todas as consultas</strong>: cada preço fica o seu custo mais essa porcentagem.
+        Com a caixa vazia, a sua margem é <strong>zero</strong> (o cliente paga o seu custo e você não ganha).
+        Os preços que você salvou manualmente não mudam, e você continua podendo alterar qualquer preço na lista.
+      </p>
       <div id="catalog-list" class="space-y-5">
         <div class="skeleton h-12 w-full"></div>
       </div>
@@ -1302,12 +1311,14 @@ async function removerConsulta(id) {
 }
 
 // Adicionar ou remover tudo de uma vez (25/12/2026).
-async function emMassa(metodo, pergunta, aviso) {
+async function emMassa(metodo, pergunta, aviso, corpo) {
   if (!confirm(pergunta)) return;
   const botoes = ['btn-add-todas', 'btn-remover-todas'].map(id => document.getElementById(id));
   botoes.forEach(b => { b.disabled = true; });
   try {
-    const r = await fetch('/api/reseller/consultas', { method: metodo });
+    const r = await fetch('/api/reseller/consultas', corpo
+      ? { method: metodo, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo) }
+      : { method: metodo });
     const d = await r.json();
     if (!r.ok) { toast(d.error || 'Erro ao salvar.', 'error'); return; }
     toast(aviso(d));
@@ -1315,9 +1326,18 @@ async function emMassa(metodo, pergunta, aviso) {
   } catch { toast('Erro ao salvar.', 'error'); }
   finally { botoes.forEach(b => { b.disabled = false; }); }
 }
-const adicionarTodas = () => emMassa('POST',
-  'Adicionar à sua página todas as consultas que ainda não estão nela, pelo preço do site? Onde esse preço for igual ao seu custo, o seu ganho é zero até você aumentar o preço.',
-  d => d.adicionadas ? `${d.adicionadas} consulta(s) adicionada(s) à sua página.` : 'Todas as consultas já estão na sua página.');
+function adicionarTodas() {
+  const t = document.getElementById('margem-todas').value.replace('%', '').trim().replace(',', '.');
+  const margem = t ? (/^\d+(\.\d+)?$/.test(t) ? Number(t) : NaN) : 0;
+  if (!(margem <= 1000)) { toast('Margem inválida. Digite um número de 0 a 1000.', 'error'); return; }
+  const m = String(margem).replace('.', ',');
+  return emMassa('POST',
+    `Adicionar todas as consultas com margem de ${m}% sobre o seu custo?${margem ? '' : ' Com margem zero você não ganha nada nelas.'} Os preços que você salvou manualmente não mudam.`,
+    d => d.adicionadas || d.atualizadas
+      ? `Margem de ${m}%: ${d.adicionadas} consulta(s) adicionada(s) e ${d.atualizadas} atualizada(s).`
+      : 'Nada a mudar: todas as consultas já estão na sua página com esses preços.',
+    { margem });
+}
 const removerTodas = () => emMassa('DELETE',
   'Remover TODAS as consultas da sua página? Os preços que você definiu serão apagados e os seus clientes passam a pagar o preço normal do site.',
   d => `${d.removidas} consulta(s) removida(s) da sua página.`);
