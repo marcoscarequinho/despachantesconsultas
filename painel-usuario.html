@@ -4492,7 +4492,7 @@ function selectService(svc) {
     // noteStyle:'danger' (catálogo) força o aviso em vermelho — usado nos textos
     // que valem como termo de aceite, não como simples observação.
     const isDanger  = svc.noteStyle === 'danger';
-    const isWarning = !isDanger && (svc.group === 'Número CRV (Apenas antigos)' || svc.unavailable);
+    const isWarning = !isDanger && (svc.noteStyle === 'warning' || svc.group === 'Número CRV (Apenas antigos)' || svc.unavailable);
     slowNote.className = isDanger
       ? 'bg-red-50 border border-red-300 text-red-700 rounded-lg px-4 py-3 text-sm font-medium'
       : isWarning
@@ -4504,6 +4504,17 @@ function selectService(svc) {
     slowNote.innerHTML = escapeHtml(noteText) + (svc.modeloUrl
       ? ` <a href="${svc.modeloUrl}" target="_blank" rel="noopener" class="underline font-semibold whitespace-nowrap">${escapeHtml(svc.modeloLabel || 'Visualize modelo da ATPVe')}</a>`
       : '');
+    // Atalho para a consulta alternativa; some se ela não existe para este
+    // usuário (oculta pelo parceiro, por exemplo).
+    const alt = svc.atalhoServico && allServices.find(s => s.id === svc.atalhoServico && !s.unavailable && !s.naoLiberada);
+    if (alt) {
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'block mt-2 underline font-bold text-left';
+      link.textContent = `Tentar aqui caso não saia na opção de ${fmtPrice(svc.price)} → ${alt.name} (${fmtPrice(alt.price)})`;
+      link.onclick = () => selectService(alt);
+      slowNote.appendChild(link);
+    }
   }
   renderFormFields(svc.inputType, svc);
   document.getElementById('query-form-wrap').classList.remove('hidden');

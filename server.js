@@ -1788,7 +1788,11 @@ const SERVICES = [
   // PORTAL_PLACA_MAP): mesmo contrato — POST { placa }, header chaveAcesso e o
   // PDF pronto em bytes na resposta. O -rj3 (Agendado) chegou a existir aqui e
   // foi removido do catálogo; religá-lo é uma linha em PORTAL_PLACA_MAP.
-  { id:'consultar-crlv-rj', name:'CRLV-e Rio de Janeiro', group:'CRLV-e Rio de Janeiro', basePrice:20.00, noMarkup:true, inputType:'placa', icon:'📄', uf:'rj' },
+  // Aviso de instabilidade da primeira emissão (26/12/2026, dono), com atalho no
+  // formulário para a v2. Quando voltar, é tirar slowNote/noteStyle/atalhoServico.
+  { id:'consultar-crlv-rj', name:'CRLV-e Rio de Janeiro', group:'CRLV-e Rio de Janeiro', basePrice:20.00, noMarkup:true, inputType:'placa', icon:'📄', uf:'rj',
+    slowNote:'CRLV-e Rio de Janeiro (primeira emissão) está temporariamente fora. Você pode tentar, mas, se ainda não voltou, use o "CRLV Rio Emissão e Reemissão v2": é mais cara porque serve tanto para primeira emissão quanto para reemissão.',
+    noteStyle:'warning', atalhoServico:'crlv-rio-reemissao-v2' },
   { id:'crlv-rj-reemissao-2', name:'CRLV 2 Rio Reemissão', group:'CRLV-e Rio de Janeiro', basePrice:55.00, noMarkup:true, inputType:'placa', icon:'📄', uf:'rj' },
   // V3 — Placa Fácil (03/12/2026, dono), ao lado da original do portal. Ver consultarCrlvRjPlacaFacil.
   { id:'crlv-rj-reemissao-v3', name:'CRLV 2 Rio Reemissão V3', group:'CRLV-e Rio de Janeiro', basePrice:50.00, noMarkup:true, inputType:'placa', icon:'📄', uf:'rj' },
