@@ -27151,9 +27151,9 @@ const BROADCAST_CAMPANHA = {
   imagem: path.join(__dirname, 'assets', 'promo-plataforma.jpg'),
   legenda: '👉 SITE PRINCIPAL: https://www.despachantesconsultas.com.br',
   mensagem:
-`🛑CANCELAMENTO DE INTENÇÃO (ATPVe) SOMENTE RIO, AS DE OUTROS ESTADOS ESTÃO TEMPORARIAMENTE SUSPENSAS.
+`🛑CANCELAMENTO DE INTENÇÃO (ATPVe) SOMENTE RIO, AS DE OUTROS ESTADOS NÃO SÃO ATENDIDAS.
 🛑CANCELAMENTO DE INTENÇÃO (ATPVe) RIO, PRECISA PAGAR DUDA DE ALTERAÇÃO DE CARACTERÍSTICA.
-🛑ATENÇÃO AGORA VOCÊ PODE SER PARCEIRO DA PLATAFORMA COM SUA PRÓPRIA PÁGINA, E GANHAR DINHEIRO VENDENDO CONSULTAS, E MAIS, A SUA PÁGINA TAMBÉM PODE TER DOMÍNIO PRÓPRIO EX:. https://vaniadespachante.com.br/?entrar=1 - Galera, como sabem, agora temos a opção parceria: você pode faturar com sua própria página. Veja a página da Vania com DOMÍNIO próprio. Não é necessário que você tenha domínio próprio, pode usar o meu domínio com seu nome de usuário, é tudo igual; com domínio próprio paga-se R$ 200,00 por ano. CLARO QUE COM SEU NOME OU EMPRESA.
+🛑ATENÇÃO AGORA VOCÊ PODE SER PARCEIRO DA PLATAFORMA COM SUA PRÓPRIA PÁGINA, E GANHAR DINHEIRO VENDENDO CONSULTAS, E MAIS, A SUA PÁGINA TEM ENDEREÇO PRÓPRIO, COM DOMÍNIO OU SUBDOMÍNIO EX.: https://vaniadespachante.com.br/?entrar=1 - Galera, como sabem, agora temos a opção parceria: você pode faturar com sua própria página. Veja a página da Vania com DOMÍNIO próprio. Para ser parceiro é preciso ter endereço próprio: domínio seu por R$ 200,00 por ano, ou subdomínio nosso (seunome.consultas.etc.br) por R$ 100,00 por ano. CLARO QUE COM SEU NOME OU EMPRESA.
 Só na Despachante consultas você tem tantas opções de consultas
 Vá e veja você mesmo, nossa plataforma de consultas é hoje uma das mais completas, ela te afasta da burocracia dos DETRAN's
 🛑EXTENSÃO DO GOOGLE CHROME PARA AGENDAMENTO RIO FUNCIONA.
@@ -27171,7 +27171,7 @@ const BROADCAST_CAMPANHA_CONSULTAR = {
   semVideo: true,
   imagem: path.join(__dirname, 'assets', 'promo-consultar-whatsapp.jpg'),
   legenda:
-`PARA VOCÊ FAZER PARTE DESSE GRUPO SELETO DE PARCEIROS E INDICAR O SERVIÇO AO SEU CLIENTE É PRECISO QUE ESTEJA CADASTRADO NA NOSSA PLATAFORMA, USUARIOS JÁ CADASTRADO JÁ TEM SEU USO ATIVO É SÓ ENTRAR NO NUMERO (21) 3955-6695 E ENVIA UMA MENSAGEM COM ESSE COMANDO: @consultar
+`PARA VOCÊ FAZER PARTE DESSE GRUPO SELETO DE PARCEIROS E INDICAR O SERVIÇO AO SEU CLIENTE É PRECISO QUE ESTEJA CADASTRADO NA NOSSA PLATAFORMA, USUÁRIOS JÁ CADASTRADOS JÁ TÊM O USO ATIVO, É SÓ ENTRAR NO NÚMERO (21) 3955-6695 E ENVIAR UMA MENSAGEM COM ESSE COMANDO: @consultar
 
 https://www.despachantesconsultas.com.br/`,
 };
