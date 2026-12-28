@@ -158,6 +158,11 @@ const INFOSIMPLES_MARKUP  = 1.70;
 const ZAPI_INSTANCE_ID   = process.env.ZAPI_INSTANCE_ID   || '';
 const ZAPI_TOKEN         = process.env.ZAPI_TOKEN         || '';
 const ZAPI_CLIENT_TOKEN  = process.env.ZAPI_CLIENT_TOKEN  || '';
+// Instância das campanhas (22 99995-1574). Sem reserva na de cima de propósito:
+// disparo em massa nunca sai pelo número das consultas e do suporte. O
+// Client-Token é da conta Z-API, o mesmo para as duas.
+const ZAPI_CAMPANHA_INSTANCE_ID = process.env.ZAPI_CAMPANHA_INSTANCE_ID || '';
+const ZAPI_CAMPANHA_TOKEN       = process.env.ZAPI_CAMPANHA_TOKEN       || '';
 const WEBHOOK_BASE_URL   = (process.env.WEBHOOK_BASE_URL  || '').replace(/\/$/, '');
 const ADMIN_PHONE        = process.env.ADMIN_PHONE        || '';
 // API consultasfacil.net (CRLV Rio Reemissão v2) — auth por header chaveAcesso
@@ -27184,7 +27189,7 @@ const BROADCAST_INICIO = '2026-10-26';
 // específicos no broadcast prioritário (ver BROADCAST_PRIORITY_GROUPS).
 async function fetchZApiDestinations() {
   const headers = ZAPI_CLIENT_TOKEN ? { 'Client-Token': ZAPI_CLIENT_TOKEN } : {};
-  const base = `https://api.z-api.io/instances/${ZAPI_INSTANCE_ID}/token/${ZAPI_TOKEN}`;
+  const base = `https://api.z-api.io/instances/${ZAPI_CAMPANHA_INSTANCE_ID}/token/${ZAPI_CAMPANHA_TOKEN}`;
 
   const statusRes = await fetch(`${base}/status`, { headers });
   if (statusRes.ok) {
@@ -27217,11 +27222,11 @@ async function fetchZApiDestinations() {
 // passa pelo formatWhatsAppPhone, que so deixa digitos e destruiria o sufixo
 // "-group" do id do grupo.
 async function sendBroadcastText(dest, message) {
-  if (!ZAPI_INSTANCE_ID || !ZAPI_TOKEN || !dest) return;
+  if (!ZAPI_CAMPANHA_INSTANCE_ID || !ZAPI_CAMPANHA_TOKEN || !dest) return;
   const phone = String(dest);
   try {
     const r = await fetch(
-      `https://api.z-api.io/instances/${ZAPI_INSTANCE_ID}/token/${ZAPI_TOKEN}/send-text`,
+      `https://api.z-api.io/instances/${ZAPI_CAMPANHA_INSTANCE_ID}/token/${ZAPI_CAMPANHA_TOKEN}/send-text`,
       {
         method: 'POST',
         headers: {
@@ -27242,11 +27247,11 @@ async function sendBroadcastText(dest, message) {
 
 // Envio para broadcast — sempre para IDs de grupo ("<id>-group"), imagem + legenda
 async function sendBroadcastImage(dest, base64Png, caption, mime = 'image/png') {
-  if (!ZAPI_INSTANCE_ID || !ZAPI_TOKEN || !dest) return;
+  if (!ZAPI_CAMPANHA_INSTANCE_ID || !ZAPI_CAMPANHA_TOKEN || !dest) return;
   const phone = String(dest);
   try {
     const r = await fetch(
-      `https://api.z-api.io/instances/${ZAPI_INSTANCE_ID}/token/${ZAPI_TOKEN}/send-image`,
+      `https://api.z-api.io/instances/${ZAPI_CAMPANHA_INSTANCE_ID}/token/${ZAPI_CAMPANHA_TOKEN}/send-image`,
       {
         method: 'POST',
         headers: {
@@ -27268,11 +27273,11 @@ async function sendBroadcastImage(dest, base64Png, caption, mime = 'image/png') 
 // Envia vídeo para o grupo. `video` é um link (https://…) ou o base64 do MP4;
 // `caption` é opcional (o marcos.mp4 vai sem legenda, depois da imagem).
 async function sendBroadcastVideo(dest, video, caption) {
-  if (!ZAPI_INSTANCE_ID || !ZAPI_TOKEN || !dest) return;
+  if (!ZAPI_CAMPANHA_INSTANCE_ID || !ZAPI_CAMPANHA_TOKEN || !dest) return;
   const phone = String(dest);
   try {
     const r = await fetch(
-      `https://api.z-api.io/instances/${ZAPI_INSTANCE_ID}/token/${ZAPI_TOKEN}/send-video`,
+      `https://api.z-api.io/instances/${ZAPI_CAMPANHA_INSTANCE_ID}/token/${ZAPI_CAMPANHA_TOKEN}/send-video`,
       {
         method: 'POST',
         headers: {
@@ -27325,7 +27330,7 @@ async function contarMembrosGrupo(phone) {
   const headers = ZAPI_CLIENT_TOKEN ? { 'Client-Token': ZAPI_CLIENT_TOKEN } : {};
   try {
     const r = await fetch(
-      `https://api.z-api.io/instances/${ZAPI_INSTANCE_ID}/token/${ZAPI_TOKEN}/group-metadata/${encodeURIComponent(phone)}`,
+      `https://api.z-api.io/instances/${ZAPI_CAMPANHA_INSTANCE_ID}/token/${ZAPI_CAMPANHA_TOKEN}/group-metadata/${encodeURIComponent(phone)}`,
       { headers }
     );
     if (!r.ok) return null;
@@ -27345,7 +27350,7 @@ async function contarMembrosGrupo(phone) {
 // [{ nome, minimo }] so dispara para o grupo depois que ele cresceu;
 // excluirAoAtingir = o inverso, tira o grupo assim que ele cresce.
 async function selecionarDestinosBroadcast({ canal, incluir, excluir, minMembros, excluirAoAtingir } = {}) {
-  if (!ZAPI_INSTANCE_ID || !ZAPI_TOKEN) throw new Error('Z-API não configurada');
+  if (!ZAPI_CAMPANHA_INSTANCE_ID || !ZAPI_CAMPANHA_TOKEN) throw new Error('Z-API das campanhas não configurada (ZAPI_CAMPANHA_INSTANCE_ID e ZAPI_CAMPANHA_TOKEN)');
   let dests = await fetchZApiDestinations();
   // Grupos que não recebem NENHUM disparo, em nenhum canal (dono, 17/11/2026).
   dests = dests.filter(d => !nomeGrupoCombina(d.name, BROADCAST_GRUPOS_EXCLUIDOS));
@@ -27427,12 +27432,9 @@ const BROADCAST_OPTS_CONSULTAR_GERAL = { ...BROADCAST_OPTS_GERAL, canal: 'consul
 // Data de hoje no fuso de Brasilia (AAAA-MM-DD).
 const hojeBroadcast = () => new Date(Date.now() - TZ_BR_OFFSET_MS).toISOString().slice(0, 10);
 
-// Campanhas automaticas pausadas. Desde 25/12/2026 (dono) a instancia da Z-API
-// e a do numero das consultas, (21) 3955-6695, e as campanhas continuam no
-// 22 99995-1574, que so tera API a partir de 04/01/2027. NAO religar antes de
-// os disparos usarem a instancia do 22: sairiam pelo numero das consultas. O
-// disparo manual do admin nao e afetado (sai pela instancia atual).
-const BROADCAST_VOLTA = '9999-12-31';
+// Campanhas automaticas religadas em 28/12/2026 (dono), pela instancia do 22
+// (ZAPI_CAMPANHA_*). Para pausar de novo, ponha uma data futura aqui.
+const BROADCAST_VOLTA = '2026-12-28';
 
 // Trava contra execucao repetida do cron (a Vercel pode chamar duas vezes):
 // so um processo leva o disparo se o ultimo saiu ha mais de `minutos`.
