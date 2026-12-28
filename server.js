@@ -1573,6 +1573,9 @@ const SERVICES = [
   // Numero ATPVe v2 — Placa Fácil (host facilplacaa.com.br), 03/12/2026. Ver consultarNumeroAtpveV2.
   // CSV Completa — API Brasil (dono, 21/12/2026). Ver consultarCsvCompleta.
   { id:'csv-completa', name:'CSV Completa', group:'Débitos e Documentação', basePrice:14.00, noMarkup:true, inputType:'placa', icon:'🛡️' },
+  // Placa Vip Gold — Placa Fácil, R$ 9,90 fixo (dono, 28/12/2026). Ver PLACA_VIP_GOLD_SERVICE_ID.
+  { id:'placa-vip-gold', name:'Placa Vip Gold', group:'Débitos e Documentação', basePrice:9.90, noMarkup:true, inputType:'placa', icon:'🥇',
+    slowNote:'A consulta pode levar até 3 minutos. Só é cobrada se o relatório sair.' },
   { id:'numero-atpve-v3', name:'Numero ATPVe v3', group:'Débitos e Documentação', basePrice:12.00, noMarkup:true, inputType:'placa', icon:'🔢',
     slowNote:'A consulta pode levar até 5 minutos. Só é cobrada se o resultado sair.' },
   { id:'numero-atpve-v2', name:'Numero ATPVe v2', group:'Débitos e Documentação', basePrice:12.00, noMarkup:true, inputType:'placa', icon:'🔢',
@@ -3281,6 +3284,18 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 app.use(cookieParser());
+// A Vercel corta resposta acima de 4,5 MB, menos a enviada em pedaços (streaming). PDF
+// com fotos (Placa Vip Gold) passa disso, na consulta, na repetida e ao baixar de novo.
+app.use('/api', (req, res, next) => {
+  const send = res.send;
+  res.send = function (body) {
+    if (!Buffer.isBuffer(body) || body.length < 4e6) return send.call(this, body);
+    for (let i = 0; i < body.length; i += 1 << 20) this.write(body.subarray(i, i + (1 << 20)));
+    this.end();
+    return this;
+  };
+  next();
+});
 // Marca do parceiro para esta requisição (ver contextoMarca): o texto dos PDFs
 // gerados aqui e o nome do arquivo baixado saem com o nome dele.
 app.use('/api', async (req, res, next) => {
@@ -13290,7 +13305,7 @@ async function consultarCrlvRjPlacaFacil(placa, nomeServico, opts = {}) {
 // TTT7A54, o 0 no lugar do A): não é erro e não vai para o relatório.
 const RENAINF_SERVICE_ID = 'renainf-multas-whats';
 
-async function consultarServicoPlacaFacil(servico, placa, nomeServico, resultadoOk, campoEntrada = 'placa', urlBase = PLACAFACIL_BASE_URL) {
+async function consultarServicoPlacaFacil(servico, placa, nomeServico, resultadoOk, campoEntrada = 'placa', urlBase = PLACAFACIL_BASE_URL, limiteMs = 120000) {
   const nome = nomeServico || servico;
   const anterior = await lerPlacaFacil(servico, placa);
   if (anterior?.dados) return { json: anterior.dados };
@@ -13300,7 +13315,7 @@ async function consultarServicoPlacaFacil(servico, placa, nomeServico, resultado
       method: 'POST',
       headers: { 'Content-Type': 'application/json', chaveAcesso: PLACAFACIL_KEY },
       body: JSON.stringify({ servico, [campoEntrada]: placa }),
-      signal: AbortSignal.timeout(120000),
+      signal: AbortSignal.timeout(limiteMs),
     });
     status = r.status;
     texto = await r.text();
@@ -13470,6 +13485,14 @@ function buildBinPlacaPdfBuffer(service, placa, resp) {
 // possuidor }, sem PDF. O relatório leva o CRV, o veículo e o nome/documento do
 // proprietário; o "crv.codigo" (11 dígitos) e os endereços ficam de fora de propósito —
 // Código de Segurança e Endereço do Proprietário são consultas vendidas à parte.
+// Placa Vip Gold (servico "Placa Vip Gold", host PLACAFACIL_CODSEG_URL, 28/12/2026): JSON
+// com o resumo e "pdf_base64" (relatório de 8 páginas, ~4 MB, sem marca do fornecedor), que
+// é entregue como veio. Conferido com a PVI5B13: 57 s (a 1ª tentativa passou de 150 s).
+const PLACA_VIP_GOLD_SERVICE_ID = 'placa-vip-gold';
+const pdfPlacaVipGold = j => {
+  const b = Buffer.from(String(j?.pdf_base64 || ''), 'base64');
+  return b.subarray(0, 4).toString('latin1') === '%PDF' ? b : null;
+};
 const NUMERO_CRV_V3_SERVICE_ID = 'numero-crv-v3';
 function buildNumeroCrvV3PdfBuffer(service, placa, d) {
   return new Promise((resolve, reject) => {
@@ -14850,6 +14873,44 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
 
       await notifyAdminNewQuery(user, service, price, { placa });
       const nomeArq = `mcdespachadoria-csv-completa-${placa}.pdf`;
+      if (user.phone)
+        await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${nomeArq}"`);
+      return res.send(pdfBuf);
+    }
+
+    // ── Placa Vip Gold — Placa Fácil (ver PLACA_VIP_GOLD_SERVICE_ID) ────────────
+    // Só cobra com o PDF na mão.
+    if (serviceId === PLACA_VIP_GOLD_SERVICE_ID) {
+      const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
+      if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
+        return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
+
+      const cons = await consultarServicoPlacaFacil('Placa Vip Gold', placa, service.name,
+        j => !!pdfPlacaVipGold(j), 'placa', PLACAFACIL_CODSEG_URL, 240000);
+      if (cons.erro) return res.status(cons.status).json({ error: cons.erro });
+      const pdfBuf = pdfPlacaVipGold(cons.json);
+      if (!pdfBuf) return res.status(422).json({ error: 'A consulta não devolveu o relatório. Nada foi cobrado.' });
+
+      await debitarConsulta(userId, price);
+      const txRow = await pool.query(
+        `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
+        [userId, price, `Consulta: ${service.name} — ${placa}`]
+      );
+      const qRow = await pool.query(
+        `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, transaction_id, result_type)
+         VALUES ($1,$2,$3,$4,'success',$5,$6,'pdf') RETURNING id`,
+        [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
+      );
+      const token = crypto.randomBytes(32).toString('hex');
+      await pool.query(
+        `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
+        [qRow.rows[0].id, userId, token, pdfBuf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+      ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
+
+      await notifyAdminNewQuery(user, service, price, { placa });
+      const nomeArq = `mcdespachadoria-placa-vip-gold-${placa}.pdf`;
       if (user.phone)
         await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
       res.setHeader('Content-Type', 'application/pdf');

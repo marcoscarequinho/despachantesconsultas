@@ -518,3 +518,7 @@ A **Consulta do Portal SENATRAN** também fica fora deste cache (dono, 23/12/202
 **Laudo CSV excluído** (`dcr-siscsv`, dono, 23/12/2026; 39 pedidos, nenhum saiu): `removido` + `unavailable`.
 
 **CSV da Opção 2 suspenso** (`dc-csv`, dono, 23/12/2026): a Datacube responde 500 (código 1437) desde 20/12 e a resposta vem com `paid:true`. `unavailable` em `SERVICES_V2`; para religar, tirar a flag.
+
+### Placa Vip Gold (Placa Fácil, 28/12/2026)
+
+`placa-vip-gold` (grupo "Débitos e Documentação", **R$ 9,90 fixo**, só placa): POST `{ servico:"Placa Vip Gold", placa }` em `facilplacaa.com.br`. O `pdf_base64` (8 páginas, ~4 MB, sem marca do fornecedor) é entregue como veio; só cobra com o PDF. Primeira chamada passou de 150 s e a segunda levou 57 s (limite de 240 s). No JSON de teste (PVI5B13) "Roubo e furto" veio em `nao_consultado` apesar de o indicador dizer "Nada consta". Custo ainda não informado pelo dono (sem linha em `PLACAFACIL_CUSTOS`). **PDF acima de 4 MB sai em pedaços** por um middleware em `/api` que troca o `res.send`: a Vercel corta resposta inteira acima de 4,5 MB.
