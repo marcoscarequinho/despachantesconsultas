@@ -3245,7 +3245,57 @@ async function initDB() {
       WHERE adesao_exigida AND adesao_paga_em IS NULL AND active=false`
   );
   await pool.query(`UPDATE revendedores SET cobra_adesao=false WHERE cobra_adesao`);
+  // Só na produção: o servidor local e o preview usam o mesmo banco, e um preço
+  // ainda não publicado mexeria no preço dos parceiros de verdade.
+  if (process.env.VERCEL_ENV === 'production') {
+    await reajustarPrecosParceiros(servicosRevendaveis().map(s => ({ id: s.id, preco: catalogPrice(s) })))
+      .catch(e => console.error('[parceiros] reajuste de preços falhou:', e.message));
+  }
   console.log('✅ Tabelas prontas');
+}
+
+// Preço de consulta que muda leva junto o preço dos parceiros, mantendo o
+// percentual que cada um tinha posto sobre o preço anterior (dono, 28/12/2026).
+// parceiro_preco_base guarda o último preço visto de cada consulta; a primeira
+// vez só anota. Fica de fora quem tem desconto fixo do admin naquela consulta (o
+// custo dele não mudou). Quem vendia abaixo do preço antigo conta como 0%.
+// A linha travada (FOR UPDATE) impede duas instâncias de reajustarem duas vezes.
+async function reajustarPrecosParceiros(itens, conexao = null) {
+  const db = conexao || await pool.connect();
+  try {
+    await db.query(`CREATE TABLE IF NOT EXISTS parceiro_preco_base (
+      service_id VARCHAR(100) PRIMARY KEY, preco NUMERIC(10,2) NOT NULL, updated_at TIMESTAMPTZ DEFAULT NOW())`);
+    const ids = itens.map(i => i.id);
+    const precos = itens.map(i => Number(i.preco).toFixed(2));
+    await db.query(`INSERT INTO parceiro_preco_base (service_id, preco)
+      SELECT * FROM unnest($1::text[], $2::numeric[]) ON CONFLICT (service_id) DO NOTHING`, [ids, precos]);
+    const mudaram = await db.query(`SELECT b.service_id, n.preco FROM unnest($1::text[], $2::numeric[]) AS n(id, preco)
+      JOIN parceiro_preco_base b ON b.service_id = n.id AND b.preco <> n.preco`, [ids, precos]);
+    for (const { service_id, preco } of mudaram.rows) {
+      // Com a conexão de fora (teste), a transação é de quem chamou.
+      if (!conexao) await db.query('BEGIN');
+      try {
+        const antes = await db.query('SELECT preco FROM parceiro_preco_base WHERE service_id=$1 FOR UPDATE', [service_id]);
+        const de = antes.rows[0].preco;
+        if (Number(de) !== Number(preco)) {
+          const r = await db.query(
+            `UPDATE parceiro_consultas pc
+                SET preco = ROUND($2::numeric * GREATEST(pc.preco / $3::numeric, 1), 2), updated_at = NOW()
+              WHERE pc.service_id = $1 AND $3::numeric > 0 AND NOT EXISTS (
+                SELECT 1 FROM user_service_prices sp WHERE sp.user_id = pc.parceiro_id AND sp.service_id = pc.service_id)`,
+            [service_id, preco, de]);
+          await db.query('UPDATE parceiro_preco_base SET preco=$2, updated_at=NOW() WHERE service_id=$1', [service_id, preco]);
+          console.log(`[parceiros] ${service_id}: ${de} -> ${preco}, ${r.rowCount} preço(s) de parceiro reajustado(s)`);
+        }
+        if (!conexao) await db.query('COMMIT');
+      } catch (e) {
+        if (!conexao) await db.query('ROLLBACK');
+        throw e;
+      }
+    }
+  } finally {
+    if (!conexao) db.release();
+  }
 }
 
 // No serverless o initDB() é disparado solto no cold start (ver o final do
