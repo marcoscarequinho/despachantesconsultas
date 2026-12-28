@@ -23203,10 +23203,16 @@ app.post('/api/webhooks/zapi', async (req, res) => {
     const ins = await pool.query(
       `INSERT INTO whatsapp_inbox (phone, sender_name, message, message_type, message_id, raw)
        VALUES ($1,$2,$3,$4,$5,$6)
-       ON CONFLICT (message_id) DO NOTHING RETURNING id`,
+       ON CONFLICT (message_id) DO UPDATE
+         SET message = EXCLUDED.message, message_type = EXCLUDED.message_type, raw = EXCLUDED.raw
+         WHERE whatsapp_inbox.raw::jsonb->>'waitingMessage' = 'true'
+           AND (EXCLUDED.raw::jsonb->>'waitingMessage') IS DISTINCT FROM 'true'
+       RETURNING id`,
       [phone, senderName, message, msgType, messageId, JSON.stringify(event)]
     );
-    // Reenvio da mesma mensagem pela Z-API não roda a consulta de novo.
+    // Reenvio da mesma mensagem pela Z-API não roda a consulta de novo. A
+    // exceção é a que chegou antes sem o texto ("aguardando mensagem",
+    // waitingMessage) e volta depois com ele, no mesmo messageId.
     const nova = ins.rows.length > 0 || !messageId;
     const autentica = req.query.token === ZAPI_RECEBIDAS_TOKEN
       && (!event.instanceId || event.instanceId === ZAPI_INSTANCE_ID);
