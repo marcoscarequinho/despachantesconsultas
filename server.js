@@ -415,7 +415,7 @@ const PLACAFACIL_BASE_URL   = 'https://placa-fcil-pro.base44.app/functions/apiCo
 const PLACAFACIL_CODSEG_URL = 'https://facilplacaa.com.br/functions/apiConsulta'; // só o Código de Segurança CRV da plataforma (host novo, 16/11/2026)
 const PLACAFACIL_KEY        = process.env.PLACAFACIL_KEY || '';
 const PLACAFACIL_SERVICE_ID = 'codigo-seguranca-crv-v2';
-// Consulta do Portal SENATRAN (20/12/2026, dono): R$ 16,99 fixo (14,99 no lançamento), resposta em
+// Consulta do Portal SENATRAN (20/12/2026, dono): R$ 22,90 fixo (16,99 até 28/12/2026; 14,99 no lançamento), resposta em
 // PÁGINA HTML (nova aba) no formato do "Consultar Veículo" do portal, montada
 // de 3 fontes: Base Nacional (portal), Consulta Veicular Nacional (DirectData)
 // e Código de Segurança do CRV (Placa Fácil). Ver senatranConsultar().
@@ -1883,7 +1883,7 @@ const SERVICES = [
   // Entrou no catálogo no mesmo dia, depois da primeira resposta real (a conta
   // respondia 403 "sem_servico" até o fornecedor liberar).
   { id:PLACAFACIL_SERVICE_ID, name:'Consulta Código Segurança CRV v2 (PDF)', group:'CRV', basePrice:7.99, noMarkup:true, inputType:'placa', icon:'🔐' },
-  { id:SENATRAN_SERVICE_ID, name:'Consulta do Portal SENATRAN', group:'Consultas Básicas', basePrice:16.99, noMarkup:true, inputType:'placa', icon:'🏛️' },
+  { id:SENATRAN_SERVICE_ID, name:'Consulta do Portal SENATRAN', group:'Consultas Básicas', basePrice:22.90, noMarkup:true, inputType:'placa', icon:'🏛️' },
   // Consulta do Comunicação de Venda v3 (Placa Fácil, custo R$ 0,60), ao lado da v2 da despbrasil (dono, 20/12/2026).
   { id:COMUNICACAO_VENDA_V3_ID, name:'Consulta do Comunicação de Venda v3', group:'Consultas Básicas', basePrice:8.99, noMarkup:true, inputType:'placa', icon:'📝' },
   // Renainf Multas (Placa Fácil Pro): SÓ no @consultar do WhatsApp e grátis (dono, 13/11/2026).
@@ -12740,6 +12740,50 @@ function senatranFmtDoc(d) {
   return String(d || '').trim();
 }
 
+// Último licenciamento (dono, 28/12/2026). Nem o /consultar-senatran nem a
+// Consulta Veicular Nacional informam (anoExercicio e dataEmissaoCrlv vêm null).
+// 1ª fonte: verificar_crlv da despbrasil (exercício e data de emissão do CRLV);
+// se ele falhar ou vier sem o ano, o exercício vem da Datacube (só o ano).
+// Placa já consultada volta do cache da despbrasil SEM "dados", só com o PDF,
+// e os dois saem do texto dele. A data desenhada no PDF pode vir um dia antes
+// (KVD4F36: 29/10 no PDF, 30/10 no JSON e no portal); com "dados" vale o JSON. Uma
+// tentativa com limite curto: o relatório não espera os 110 s do CRLV-e. Falha
+// não barra a consulta: a linha sai "Indisponível".
+async function senatranLicenciamento(placa) {
+  let ano = '', data = '';
+  try {
+    const r = await fetch(DESPBRASIL_BASE_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', chaveAcesso: DESPBRASIL_KEY },
+      body: JSON.stringify({ servico: DESPBRASIL_SVCS['verificar-crlv-data-crv'].servico, placa }),
+      signal: AbortSignal.timeout(60000),
+    });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j?.sucesso) throw new Error(`HTTP ${r.status}`);
+    if (j.dados) {
+      ano = String(j.dados.anoUltimoLicenciamento ?? '').trim();
+      const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(j.dados.dataEmissaoCRLV ?? ''));
+      if (m) data = `${m[3]}/${m[2]}/${m[1]}`;
+    } else {
+      let buf = j.pdf_base64 ? Buffer.from(j.pdf_base64, 'base64') : null;
+      if ((!buf || buf.slice(0, 4).toString('latin1') !== '%PDF') && /^https:\/\//i.test(String(j.arquivo_url || ''))) {
+        const p = await fetch(j.arquivo_url, { signal: AbortSignal.timeout(30000) });
+        if (!p.ok) throw new Error(`PDF HTTP ${p.status}`);
+        buf = Buffer.from(await p.arrayBuffer());
+      }
+      const text = buf ? (await pdfParseTolerante(buf)).text : '';
+      ano = (/[ÚU]LTIMO LICENCIAMENTO\s*((?:19|20)\d{2})/i.exec(text) || [])[1] || '';
+      data = (/DATA DO CRLV\s*(\d{2}\/\d{2}\/\d{4})/i.exec(text) || [])[1] || '';
+    }
+  } catch (e) {
+    console.error(`[senatran] verificar_crlv falhou (placa ${placa}):`, e.message);
+  }
+  if (!/^(19|20)\d{2}$/.test(ano)) ano = await fetchAnoLicenciamentoDatacube(placa) || '';
+  // A data só acompanha o ano quando as duas falam do mesmo licenciamento.
+  if (data && ano && !data.endsWith(ano)) data = '';
+  return [ano && `Exercício ${ano}`, data && `CRLV emitido em ${data}`].filter(Boolean).join(' — ');
+}
+
 // Junta as fontes num objeto só: sen = retorno do /consultar-senatran do portal
 // (a fonte do próprio SENATRAN, vem primeiro) e dd = Consulta Veicular Nacional
 // da DirectData (completa o que faltar e é a reserva se o portal estiver fora).
@@ -12966,7 +13010,7 @@ ${corpo}
 </div></body></html>`;
 }
 
-function senatranHtml(d, codigo, links, contato) {
+function senatranHtml(d, codigo, links, contato, licenciamento) {
   const enderecos = contato?.enderecos, telefones = contato?.telefones;
   const e = escapeHtmlServer;
   const val = x => (x ? e(x) : '<span class="nd">Indisponível</span>');
@@ -13005,6 +13049,7 @@ function senatranHtml(d, codigo, links, contato) {
     linha('Marca/Modelo:', val(d.marcaModelo)),
     linha('Ano Fabricação:', val(d.anoFab)),
     linha('Ano Modelo:', val(d.anoMod)),
+    linha('Último Licenciamento:', val(licenciamento)),
     linha('Cor:', val(d.cor)),
     linha('Lotação:', val(d.lotacao)),
     linha('Capacidade de Carga:', val(d.carga)),
@@ -13050,11 +13095,12 @@ ${senatranTopo(d)}
 </div></body></html>`;
 }
 
-// Roda as 3 fontes em paralelo. Devolve { html, placa } ou { erro, status } —
+// Roda as fontes em paralelo. Devolve { html, placa } ou { erro, status } —
 // nada aqui cobra. Sem dado de veículo em NENHUMA das duas bases, não há consulta.
 async function senatranConsultar(placa) {
-  const [dd, sen, codigo] = await Promise.all([
+  const [dd, sen, codigo, licenciamento] = await Promise.all([
     senatranVeicularNacional(placa), senatranPortal(placa), senatranCodigoSeguranca(placa),
+    senatranLicenciamento(placa),
   ]);
   if (!dd && !sen)
     return { status: 422, erro: 'Não foi possível obter os dados dessa placa nas bases consultadas. Nada foi cobrado.' };
@@ -13078,7 +13124,7 @@ async function senatranConsultar(placa) {
   if (comunicadoPdf) anexar('comunicacao', 'pdf', comunicadoPdf);
   if (ocorrenciasRenajud) anexar('renajud', 'html', Buffer.from(senatranDetalheHtml(dados, 'Restrições Judiciais RENAJUD', senatranSecoesRenajud(ocorrenciasRenajud)), 'utf8'));
   if (multasRenainf) anexar('renainf', 'html', Buffer.from(senatranDetalheHtml(dados, 'Infrações RENAINF', senatranSecoesRenainf(multasRenainf)), 'utf8'));
-  return { html: senatranHtml(dados, codigo, links, contato), anexos, temEndereco: !!contato?.enderecos?.length, temCodigo: !!codigo, fontes: { dd: !!dd, sen: !!sen } };
+  return { html: senatranHtml(dados, codigo, links, contato, licenciamento), anexos, temEndereco: !!contato?.enderecos?.length, temCodigo: !!codigo, fontes: { dd: !!dd, sen: !!sen } };
 }
 
 // ── Numero ATPVe v2 (host novo da Placa Fácil, servico "Número ATPVe") ───────
