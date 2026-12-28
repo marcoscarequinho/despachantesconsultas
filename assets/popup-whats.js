@@ -1,5 +1,5 @@
-// Pop-up "Consulte pelo WhatsApp" (@consultar): o mesmo na home e nas páginas
-// dos parceiros (dono, 25/12/2026). Por isso não cita preço (o do parceiro é
+// Pop-up "Consulte pelo WhatsApp" (@consultar): o mesmo na home, nas páginas
+// dos parceiros (dono, 25/12/2026) e no painel do parceiro (28/12/2026). Por isso não cita preço (o do parceiro é
 // outro) nem o nome da plataforma. A lista espelha o BOT_WHATS_MENU do
 // servidor: se mudar lá, muda aqui. Abre uma vez por sessão do navegador, por
 // página (sem storage, abre sempre).
