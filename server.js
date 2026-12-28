@@ -454,6 +454,7 @@ const PLACAFACIL_CUSTOS = {
   'Base Estadual V2': 0.60, // dono, 24/12/2026 (base-estadual)
   'Crlv RJ remissao': 17.00, // dono, 24/12/2026 (crlv-rj-reemissao-v3)
   'Endereco Proprietario-base renavam': 0.60, // dono, 24/12/2026 (endereco-proprietario-renavam)
+  'Placa Vip Gold': 4.59, // dono, 28/12/2026 (placa-vip-gold)
 };
 const PLACAFACIL_CUSTO_CONSULTA = PLACAFACIL_CUSTOS.codigo_seguranca; // o que a tela do admin mostra
 let placaFacilAvisoEm = 0; // último aviso de chave/conta recusada ao ADMIN_PHONE
