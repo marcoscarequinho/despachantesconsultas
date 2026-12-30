@@ -530,3 +530,9 @@ A consulta passou a **R$ 22,90** (dono) e a aba "Dados do Veículo" ganhou a lin
 ### Preço que muda leva junto o dos parceiros (28/12/2026)
 
 Dono: sempre que o preço de uma consulta mudar, o do parceiro muda junto, mantendo o percentual que ele tinha posto. É automático: no boot, `reajustarPrecosParceiros` compara o preço de cada consulta revendável com `parceiro_preco_base` e multiplica `parceiro_consultas.preco` por novo/antigo (sobe e desce; quem estava abaixo do antigo conta como 0%). Fica de fora quem tem desconto do admin naquela consulta; mudar o desconto não reajusta nada. **Não ajustar o preço dos parceiros à mão depois de mudar um `basePrice`** — o deploy já faz (à mão contaria duas vezes). Só roda com `VERCEL_ENV=production`, porque o servidor local usa o mesmo banco.
+
+### Laudo Veicular SISCSV + ECV no Portal SENATRAN (30/12/2026)
+
+Link na aba "CSV E ENDEREÇO" (Placa Fácil, `servico:"Laudo Veicular SISCSV + ECV"`, `senatranLaudo`/`senatranLaudoHtml`): página HTML anexa com dados, itens e fotos, sem login. Resultado fica 30 dias em cache por placa. Sem laudo a aba diz "nenhum laudo localizado" e o fornecedor não cobra. **Formato de sucesso ainda não visto** (13 placas testadas, todas "Nenhum laudo de vistoria", inclusive a GUY8A77, que tem CSV de 29/12/2026) e custo R$ 4,50 em `PLACAFACIL_CUSTOS` (dono, 30/12/2026). A CSV Completa (API Brasil) não entrou como reserva: fora do ar na GUY8A77.
+
+Também é card próprio `laudo-siscsv-ecv` em "Débitos e Documentação", **R$ 10,99 fixo** (dono, 30/12/2026), só placa, PDF com as mesmas seções e as fotos (`buildLaudoSiscsvPdfBuffer`); sem laudo volta 422 sem cobrar.

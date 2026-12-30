@@ -442,6 +442,7 @@ const PLACAFACIL_SERVICO_CODSEG = 'Código Segurança V1'; // nome do serviço n
 // As oito do @consultar: custos informados pelo dono em 14/11/2026 (a página
 // de integração deles só abre com login e a API não lista preço).
 const PLACAFACIL_CUSTOS = {
+  'Laudo Veicular SISCSV + ECV': 4.50, // dono, 30/12/2026
   codigo_seguranca: 0.60, // R$ 0,60 desde 16/11/2026 (dono; era R$ 1,00)
   renainf_multas: 0.60,
   placa_serpro: 0.21,
@@ -1578,6 +1579,7 @@ const SERVICES = [
     slowNote:'A consulta pode levar até 3 minutos (se a primeira base não responder, tentamos uma segunda). Só é cobrada se o PDF sair.' },
   // Numero ATPVe v2 — Placa Fácil (host facilplacaa.com.br), 03/12/2026. Ver consultarNumeroAtpveV2.
   // CSV Completa — API Brasil (dono, 21/12/2026). Ver consultarCsvCompleta.
+  { id:'laudo-siscsv-ecv', name:'Laudo Veicular SISCSV + ECV', group:'Débitos e Documentação', basePrice:10.99, noMarkup:true, inputType:'placa', icon:'📋' },
   { id:'csv-completa', name:'CSV Completa', group:'Débitos e Documentação', basePrice:14.00, noMarkup:true, inputType:'placa', icon:'🛡️' },
   // Placa Vip Gold — Placa Fácil, R$ 9,90 fixo (dono, 28/12/2026). Ver PLACA_VIP_GOLD_SERVICE_ID.
   { id:'placa-vip-gold', name:'Placa Vip Gold', group:'Débitos e Documentação', basePrice:9.90, noMarkup:true, inputType:'placa', icon:'🥇',
@@ -12993,6 +12995,110 @@ async function senatranRenainf(placa) {
   }
 }
 
+// Laudo Veicular SISCSV + ECV (Placa Fácil, dono, 30/12/2026): link na aba CSV.
+// Fica 30 dias em cache por placa (consultarServicoPlacaFacil), inclusive entre
+// clientes, sem nova chamada. Sem laudo o fornecedor responde 502 "Nenhum laudo
+// de vistoria…" e não cobra. FORMATO DE SUCESSO AINDA NÃO VISTO na API real
+// (13 placas sem laudo no dia): a leitura segue o exemplo da doc deles.
+const LAUDO_SISCSV_SERVICO = 'Laudo Veicular SISCSV + ECV';
+
+async function senatranLaudo(placa) {
+  try {
+    const c = await consultarServicoPlacaFacil(LAUDO_SISCSV_SERVICO, placa, 'Consulta do Portal SENATRAN (laudo)', j => !!j.laudo, 'placa', PLACAFACIL_CODSEG_URL);
+    return c.json?.laudo ? c.json : null;
+  } catch (e) {
+    console.error(`[senatran] Laudo SISCSV falhou (placa ${placa}):`, e.message);
+    return null;
+  }
+}
+
+const LAUDO_SISCSV_FOTOS = { panoramica: 'Panorâmica', dianteira: 'Dianteira', traseira: 'Traseira', chassi: 'Chassi', motor: 'Motor', documento: 'Documento', hodometro: 'Hodômetro' };
+
+// Só imagem embutida em base64: nada de endereço externo do fornecedor.
+function laudoSiscsvFotos(r) {
+  return Object.entries(r.imagens || {})
+    .filter(([, v]) => typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=\s]+$/.test(v))
+    .map(([k, v]) => [LAUDO_SISCSV_FOTOS[k] || k, v]);
+}
+
+function laudoSiscsvSecoes(r) {
+  const txt = v => (typeof v === 'boolean' ? (v ? 'Sim' : 'Não') : String(v ?? '').trim());
+  const secao = (titulo, obj, campos) => [titulo, campos.map(([k, rot]) => [rot, txt(obj?.[k])]).filter(([, v]) => v)];
+  const lista = v => (Array.isArray(v) ? v : []).filter(Boolean);
+  return [
+    secao('Laudo', r.laudo, [['numero', 'Número'], ['situacao', 'Situação'], ['data_vistoria', 'Data da Vistoria'],
+      ['emissao', 'Emissão'], ['validade', 'Validade'], ['detran', 'Detran'], ['quilometragem', 'Quilometragem'],
+      ['recall', 'Recall'], ['plaqueta', 'Plaqueta'], ['dificil_acesso', 'Difícil acesso'], ['origem_chassi', 'Origem do Chassi'],
+      ['origem_motor', 'Origem do Motor'], ['chassi_vistoria', 'Chassi na Vistoria'], ['motor_vistoria', 'Motor na Vistoria']]),
+    secao('Veículo', r.veiculo, [['marca_modelo', 'Marca/Modelo'], ['ano_fabricacao', 'Ano Fabricação'], ['ano_modelo', 'Ano Modelo'],
+      ['cor', 'Cor'], ['combustivel', 'Combustível'], ['chassi', 'Chassi'], ['motor', 'Motor'], ['tipo', 'Tipo'],
+      ['especie', 'Espécie'], ['municipio_uf', 'Município/UF']]),
+    secao('Proprietário', r.proprietario, [['nome', 'Nome'], ['documento', 'CPF/CNPJ'], ['municipio_uf', 'Município/UF']]),
+    secao('Empresa de Vistoria', r.empresa, [['nome', 'Nome'], ['cnpj', 'CNPJ'], ['numero', 'Número'],
+      ['municipio_uf', 'Município/UF'], ['telefone', 'Telefone'], ['vistoriador', 'Vistoriador']]),
+    secao('Resumo dos Itens', r.contagens, [['itens', 'Itens'], ['aprovados', 'Aprovados'], ['atencao', 'Atenção'],
+      ['reprovados', 'Reprovados'], ['fotos', 'Fotos']]),
+    ...lista(r.grupos).map(g => [`Itens — ${txt(g.nome)}`, lista(g.itens).map(i => [[txt(i.numero), txt(i.nome)].filter(Boolean).join(' '), txt(i.situacao)])]),
+    ...lista(r.tentativas).map(t => secao(`Tentativa ${txt(t.numero)}`, t, [['data_hora', 'Data/Hora'], ['chassi', 'Chassi'], ['motor', 'Motor']])),
+    ...lista(r.laudos).map((l, i) => secao(`Histórico de Laudos ${i + 1}`, l, [['codigo', 'Código'], ['data', 'Data'], ['empresa', 'Empresa'], ['situacao', 'Situação']])),
+  ].filter(([, linhas]) => linhas.length);
+}
+
+function senatranLaudoHtml(d, r) {
+  const fotos = laudoSiscsvFotos(r)
+    .map(([nome, v]) => `<figure style="margin:0"><img src="${v}" alt="" style="width:100%;border:1px solid #ddd"><figcaption>${escapeHtmlServer(nome)}</figcaption></figure>`).join('');
+  return senatranDetalheHtml(d, LAUDO_SISCSV_SERVICO, laudoSiscsvSecoes(r),
+    fotos ? `<h3>Fotos da Vistoria</h3><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;margin-top:10px">${fotos}</div>` : '');
+}
+
+// PDF do card "Laudo Veicular SISCSV + ECV": as mesmas seções da página, com as
+// fotos duas por linha. Foto que o pdfkit não lê (webp, corrompida) fica de fora.
+function buildLaudoSiscsvPdfBuffer(service, placa, r) {
+  return new Promise((resolve, reject) => {
+    try {
+      const doc = new PDFDocument({ size: 'A4', margin: 50 });
+      const chunks = [];
+      doc.on('data', c => chunks.push(c));
+      doc.on('end', () => resolve(Buffer.concat(chunks)));
+      doc.on('error', reject);
+      const now = new Date();
+      pdfReportHeader(doc, service.name.toUpperCase(), now);
+      pdfBar(doc, 'DADOS DA CONSULTA');
+      pdfFieldGrid(doc, [['Placa', maskPlacaDisplay(placa)]]);
+      for (const [titulo, linhas] of laudoSiscsvSecoes(r)) {
+        doc.moveDown(0.4);
+        pdfBar(doc, titulo.toUpperCase());
+        pdfFieldGrid(doc, linhas);
+      }
+      const fotos = laudoSiscsvFotos(r);
+      if (fotos.length) {
+        const x = doc.page.margins.left, larg = (doc.page.width - 100 - 12) / 2, alt = 170;
+        doc.addPage();
+        pdfBar(doc, 'FOTOS DA VISTORIA');
+        let y = doc.y + 8, coluna = 0;
+        for (const [nome, v] of fotos) {
+          if (coluna === 0 && y + alt + 16 > doc.page.height - 60) { doc.addPage(); y = 50; }
+          const px = x + coluna * (larg + 12);
+          try {
+            doc.image(Buffer.from(v.split(',')[1], 'base64'), px, y, { fit: [larg, alt], align: 'center', valign: 'center' });
+          } catch (e) {
+            console.error(`[laudo-siscsv] foto ilegível (${nome}):`, e.message);
+            continue;
+          }
+          doc.font('Helvetica').fontSize(9).fillColor('#333333').text(nome, px, y + alt + 3, { width: larg, align: 'center', lineBreak: false });
+          coluna = 1 - coluna;
+          if (coluna === 0) y += alt + 24;
+        }
+        doc.x = x;
+        doc.y = y + (coluna ? alt + 24 : 0);
+      }
+      doc.moveDown(0.4);
+      pdfReportFooter(doc, now);
+      doc.end();
+    } catch (e) { reject(e); }
+  });
+}
+
 // Seções da página de detalhe: [título, [[rótulo, valor], …]].
 function senatranSecoesRenajud(ocorrencias) {
   return ocorrencias.map((o, i) => [`Restrição ${i + 1}`, [
@@ -13057,7 +13163,7 @@ function senatranTopo(d) {
 </table>`;
 }
 
-function senatranDetalheHtml(d, titulo, secoes) {
+function senatranDetalheHtml(d, titulo, secoes, extra = '') {
   const e = escapeHtmlServer;
   const corpo = secoes.map(([nome, linhas]) => `<h3>${e(nome)}</h3><table class="dados">${
     linhas.map(([r, v]) => `<tr><th>${e(r)}:</th><td>${e(v)}</td></tr>`).join('')}</table>`).join('');
@@ -13069,7 +13175,7 @@ function senatranDetalheHtml(d, titulo, secoes) {
 <style>${SENATRAN_CSS}</style></head><body><div class="pg">
 ${senatranTopo(d)}
 <h2>${e(titulo)}</h2>
-${corpo}
+${corpo}${extra}
 <div class="rodape">Consulta realizada em ${e(agora)} por MC Despachadoria Consultas. Esta página reproduz o layout do Portal de Serviços SENATRAN, mas <b>não é o portal oficial</b>: os dados vêm de bases consultadas pela plataforma.</div>
 </div></body></html>`;
 }
@@ -13094,7 +13200,10 @@ function senatranHtml(d, codigo, links, contato, licenciamento) {
         linha('Cidade/UF:', val(x.cidade)), linha('CEP:', val(x.cep)),
       ].join('')}</table>`).join('')
     : `<div class="vazio">${semEndereco}</div>`;
-  const csvPainel = `<div class="vazio">CSV indisponível temporariamente</div><h2 class="end">Endereço do Proprietário</h2>${enderecoPainel}${telefones?.length
+  const laudoPainel = links.laudo
+    ? `<a class="lnk" href="${e(links.laudo)}" target="_blank" rel="noopener">Laudo Veicular SISCSV + ECV</a>`
+    : 'Laudo Veicular SISCSV + ECV: nenhum laudo localizado';
+  const csvPainel = `<div class="vazio">${laudoPainel}</div><h2 class="end">Endereço do Proprietário</h2>${enderecoPainel}${telefones?.length
     ? `<h2 class="end">Telefones do Proprietário</h2><table class="dados">${telefones.map((t, i) => linha(`Telefone ${i + 1}:`, e(t))).join('')}</table>`
     : ''}`;
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
@@ -13162,9 +13271,9 @@ ${senatranTopo(d)}
 // Roda as fontes em paralelo. Devolve { html, placa } ou { erro, status } —
 // nada aqui cobra. Sem dado de veículo em NENHUMA das duas bases, não há consulta.
 async function senatranConsultar(placa) {
-  const [dd, sen, codigo, licenciamento] = await Promise.all([
+  const [dd, sen, codigo, licenciamento, laudo] = await Promise.all([
     senatranVeicularNacional(placa), senatranPortal(placa), senatranCodigoSeguranca(placa),
-    senatranLicenciamento(placa),
+    senatranLicenciamento(placa), senatranLaudo(placa),
   ]);
   if (!dd && !sen)
     return { status: 422, erro: 'Não foi possível obter os dados dessa placa nas bases consultadas. Nada foi cobrado.' };
@@ -13188,6 +13297,7 @@ async function senatranConsultar(placa) {
   if (comunicadoPdf) anexar('comunicacao', 'pdf', comunicadoPdf);
   if (ocorrenciasRenajud) anexar('renajud', 'html', Buffer.from(senatranDetalheHtml(dados, 'Restrições Judiciais RENAJUD', senatranSecoesRenajud(ocorrenciasRenajud)), 'utf8'));
   if (multasRenainf) anexar('renainf', 'html', Buffer.from(senatranDetalheHtml(dados, 'Infrações RENAINF', senatranSecoesRenainf(multasRenainf)), 'utf8'));
+  if (laudo) anexar('laudo', 'html', Buffer.from(senatranLaudoHtml(dados, laudo), 'utf8'));
   return { html: senatranHtml(dados, codigo, links, contato, licenciamento), anexos, temEndereco: !!contato?.enderecos?.length, temCodigo: !!codigo, fontes: { dd: !!dd, sen: !!sen } };
 }
 
@@ -13443,6 +13553,8 @@ async function consultarServicoPlacaFacil(servico, placa, nomeServico, resultado
     return { json };
   }
   console.error(`[placafacil] ${servico} sem resultado: HTTP ${status} ${texto.slice(0, 400)}`);
+  if (servico === LAUDO_SISCSV_SERVICO && /nenhum laudo/i.test(String(json?.error || '')))
+    return { status: 422, erro: 'Nenhum laudo de vistoria foi encontrado para essa placa.' };
   // Placa que a base não tem (Serpro responde 502 com "veículo não encontrado"): é resposta, não falha.
   if (json && /n[ãa]o encontrad|n[ãa]o localizad|n[ãa]o foi poss[ií]vel obter renavam/i.test(String(json.error || json.erro || ''))) {
     const m = String(json.error || json.erro).trim();
@@ -14984,6 +15096,48 @@ async function processCatalogQueryInterna(userId, serviceId, params, res, acomp 
 
       await notifyAdminNewQuery(user, service, price, { placa });
       const nomeArq = `mcdespachadoria-csv-completa-${placa}.pdf`;
+      if (user.phone)
+        await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${nomeArq}"`);
+      return res.send(pdfBuf);
+    }
+
+    // ── Laudo Veicular SISCSV + ECV — Placa Fácil (ver senatranLaudo) ───────────
+    // Só cobra com o laudo na mão; "nenhum laudo" volta 422.
+    if (serviceId === 'laudo-siscsv-ecv') {
+      const placa = String(params?.placa || '').toUpperCase().replace(/[\s-]/g, '');
+      if (!/^[A-Z]{3}\d[A-Z0-9]\d{2}$/.test(placa))
+        return res.status(400).json({ error: 'Placa inválida. Informe no formato ABC1D23.' });
+
+      const cons = await consultarServicoPlacaFacil(LAUDO_SISCSV_SERVICO, placa, service.name, j => !!j.laudo, 'placa', PLACAFACIL_CODSEG_URL);
+      if (cons.erro) return res.status(cons.status).json({ error: `${cons.erro} Nada foi cobrado.` });
+      let pdfBuf;
+      try {
+        pdfBuf = await buildLaudoSiscsvPdfBuffer(service, placa, cons.json);
+      } catch (e) {
+        console.error(`[${serviceId}] erro ao gerar PDF:`, e.message);
+        return res.status(500).json({ error: 'Erro ao gerar o PDF do relatório. Nada foi cobrado.' });
+      }
+
+      await debitarConsulta(userId, price);
+      const txRow = await pool.query(
+        `INSERT INTO transactions (user_id, type, amount, description) VALUES ($1,'debit',$2,$3) RETURNING id`,
+        [userId, price, `Consulta: ${service.name} — ${placa}`]
+      );
+      const qRow = await pool.query(
+        `INSERT INTO queries (user_id, service_id, service_name, params, status, amount, transaction_id, result_type)
+         VALUES ($1,$2,$3,$4,'success',$5,$6,'pdf') RETURNING id`,
+        [userId, serviceId, service.name, JSON.stringify({ placa }), price, txRow.rows[0].id]
+      );
+      const token = crypto.randomBytes(32).toString('hex');
+      await pool.query(
+        `INSERT INTO pdf_cache (query_id, user_id, token, pdf_data, expires_at) VALUES ($1,$2,$3,$4,$5)`,
+        [qRow.rows[0].id, userId, token, pdfBuf.toString('base64'), new Date(Date.now() + 7 * 24 * 3600 * 1000)]
+      ).catch(e => console.error('Erro ao salvar pdf_cache:', e.message));
+
+      await notifyAdminNewQuery(user, service, price, { placa });
+      const nomeArq = `mcdespachadoria-laudo-siscsv-${placa}.pdf`;
       if (user.phone)
         await sendWhatsAppPdf(user.phone, pdfBuf, nomeArq, `✅ *${service.name}*\n🚗 ${placa}`).catch(() => {});
       res.setHeader('Content-Type', 'application/pdf');
