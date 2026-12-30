@@ -155,14 +155,17 @@ const DATACUBE_TOKEN   = process.env.DATACUBE_TOKEN || '';
 const INFOSIMPLES_API_URL = 'https://api.infosimples.com/api/v2/consultas';
 const INFOSIMPLES_TOKEN   = process.env.INFOSIMPLES_TOKEN || '';
 const INFOSIMPLES_MARKUP  = 1.70;
-const ZAPI_INSTANCE_ID   = process.env.ZAPI_INSTANCE_ID   || '';
-const ZAPI_TOKEN         = process.env.ZAPI_TOKEN         || '';
-const ZAPI_CLIENT_TOKEN  = process.env.ZAPI_CLIENT_TOKEN  || '';
-// Instância das campanhas (22 99995-1574). Sem reserva na de cima de propósito:
-// disparo em massa nunca sai pelo número das consultas e do suporte. O
-// Client-Token é da conta Z-API, o mesmo para as duas.
+// A plataforma inteira (@consultar, avisos, PDFs e campanhas) sai pelo
+// 22 99995-1574 (dono, 30/12/2026): as chaves ZAPI_CAMPANHA_* são a instância
+// dele e valem para tudo. ZAPI_INSTANCE_ID/ZAPI_TOKEN (a do 21 3955-6695,
+// desconectada nesse dia) só entram se elas faltarem. O Client-Token é da conta
+// Z-API, o mesmo para as duas.
 const ZAPI_CAMPANHA_INSTANCE_ID = process.env.ZAPI_CAMPANHA_INSTANCE_ID || '';
 const ZAPI_CAMPANHA_TOKEN       = process.env.ZAPI_CAMPANHA_TOKEN       || '';
+const ZAPI_PELO_22       = !!(ZAPI_CAMPANHA_INSTANCE_ID && ZAPI_CAMPANHA_TOKEN);
+const ZAPI_INSTANCE_ID   = ZAPI_PELO_22 ? ZAPI_CAMPANHA_INSTANCE_ID : (process.env.ZAPI_INSTANCE_ID || '');
+const ZAPI_TOKEN         = ZAPI_PELO_22 ? ZAPI_CAMPANHA_TOKEN       : (process.env.ZAPI_TOKEN       || '');
+const ZAPI_CLIENT_TOKEN  = process.env.ZAPI_CLIENT_TOKEN  || '';
 const WEBHOOK_BASE_URL   = (process.env.WEBHOOK_BASE_URL  || '').replace(/\/$/, '');
 const ADMIN_PHONE        = process.env.ADMIN_PHONE        || '';
 // API consultasfacil.net (CRLV Rio Reemissão v2) — auth por header chaveAcesso
@@ -27325,7 +27328,7 @@ const BROADCAST_CAMPANHA_CONSULTAR = {
   semVideo: true,
   imagem: path.join(__dirname, 'assets', 'promo-consultar-whatsapp.jpg'),
   legenda:
-`PARA VOCÊ FAZER PARTE DESSE GRUPO SELETO DE PARCEIROS E INDICAR O SERVIÇO AO SEU CLIENTE É PRECISO QUE ESTEJA CADASTRADO NA NOSSA PLATAFORMA, USUÁRIOS JÁ CADASTRADOS JÁ TÊM O USO ATIVO, É SÓ ENTRAR NO NÚMERO (21) 3955-6695 E ENVIAR UMA MENSAGEM COM ESSE COMANDO: @consultar
+`PARA VOCÊ FAZER PARTE DESSE GRUPO SELETO DE PARCEIROS E INDICAR O SERVIÇO AO SEU CLIENTE É PRECISO QUE ESTEJA CADASTRADO NA NOSSA PLATAFORMA, USUÁRIOS JÁ CADASTRADOS JÁ TÊM O USO ATIVO, É SÓ ENTRAR NO NÚMERO (22) 99995-1574 E ENVIAR UMA MENSAGEM COM ESSE COMANDO: @consultar
 
 https://www.despachantesconsultas.com.br/`,
 };
