@@ -1,7 +1,8 @@
 // Pop-up "Consulte pelo WhatsApp" (@consultar): o mesmo na home, nas páginas
 // dos parceiros (dono, 25/12/2026) e no painel do parceiro (28/12/2026). Por isso não cita preço (o do parceiro é
 // outro) nem o nome da plataforma. A lista espelha o BOT_WHATS_MENU do
-// servidor: se mudar lá, muda aqui. Abre uma vez por sessão do navegador, por
+// servidor: se mudar lá, muda aqui. Na home da plataforma abre toda vez (dono,
+// 30/12/2026); nas outras, uma vez por sessão do navegador, por
 // página (sem storage, abre sempre).
 function fecharPopupNovidade() {
   const el = document.getElementById('popup-novidade-whats');
@@ -13,7 +14,9 @@ function fecharPopupNovidade() {
 }
 (function () {
   const chave = 'popupWhatsVisto:' + location.pathname;
-  try { if (sessionStorage.getItem(chave)) return; sessionStorage.setItem(chave, '1'); } catch (e) {}
+  // A página do parceiro em domínio próprio também é "/": quem a distingue é o mostrarAba.
+  const home = location.pathname === '/' && typeof mostrarAba !== 'function';
+  try { if (!home && sessionStorage.getItem(chave)) return; sessionStorage.setItem(chave, '1'); } catch (e) {}
   document.head.insertAdjacentHTML('beforeend', `<style>
 #popup-novidade-whats .pw-card { animation: pwEntra .5s cubic-bezier(.175,.885,.32,1.275) both; }
 #popup-novidade-whats .pw-fundo { background: linear-gradient(135deg,#022c22,#065f46,#0e7490,#4c1d95,#065f46); background-size: 300% 300%; animation: pwFundo 12s ease infinite; }
