@@ -155,16 +155,20 @@ const DATACUBE_TOKEN   = process.env.DATACUBE_TOKEN || '';
 const INFOSIMPLES_API_URL = 'https://api.infosimples.com/api/v2/consultas';
 const INFOSIMPLES_TOKEN   = process.env.INFOSIMPLES_TOKEN || '';
 const INFOSIMPLES_MARKUP  = 1.70;
-// A plataforma inteira (@consultar, avisos, PDFs e campanhas) sai pelo
-// 22 99995-1574 (dono, 30/12/2026): as chaves ZAPI_CAMPANHA_* são a instância
-// dele e valem para tudo. ZAPI_INSTANCE_ID/ZAPI_TOKEN (a do 21 3955-6695,
-// desconectada nesse dia) só entram se elas faltarem. O Client-Token é da conta
-// Z-API, o mesmo para as duas.
+// Dois números na Z-API (dono, 30/12/2026):
+// - 22 99995-1574 (ZAPI_CAMPANHA_*): campanhas e a conversa do @consultar;
+// - 21 96000-2496 (ZAPI_INSTANCE_ID/TOKEN): todo o resto (resultados de
+//   consulta, avisos, cobranças, senha, alertas ao dono).
+// Faltando as chaves de um, o outro atende. O Client-Token é da conta Z-API,
+// o mesmo para as duas.
 const ZAPI_CAMPANHA_INSTANCE_ID = process.env.ZAPI_CAMPANHA_INSTANCE_ID || '';
 const ZAPI_CAMPANHA_TOKEN       = process.env.ZAPI_CAMPANHA_TOKEN       || '';
-const ZAPI_PELO_22       = !!(ZAPI_CAMPANHA_INSTANCE_ID && ZAPI_CAMPANHA_TOKEN);
-const ZAPI_INSTANCE_ID   = ZAPI_PELO_22 ? ZAPI_CAMPANHA_INSTANCE_ID : (process.env.ZAPI_INSTANCE_ID || '');
-const ZAPI_TOKEN         = ZAPI_PELO_22 ? ZAPI_CAMPANHA_TOKEN       : (process.env.ZAPI_TOKEN       || '');
+const ZAPI_AVISOS = process.env.ZAPI_INSTANCE_ID && process.env.ZAPI_TOKEN
+  ? { id: process.env.ZAPI_INSTANCE_ID, token: process.env.ZAPI_TOKEN }
+  : { id: ZAPI_CAMPANHA_INSTANCE_ID, token: ZAPI_CAMPANHA_TOKEN };
+const ZAPI_CONSULTAR = ZAPI_CAMPANHA_INSTANCE_ID && ZAPI_CAMPANHA_TOKEN
+  ? { id: ZAPI_CAMPANHA_INSTANCE_ID, token: ZAPI_CAMPANHA_TOKEN }
+  : ZAPI_AVISOS;
 const ZAPI_CLIENT_TOKEN  = process.env.ZAPI_CLIENT_TOKEN  || '';
 const WEBHOOK_BASE_URL   = (process.env.WEBHOOK_BASE_URL  || '').replace(/\/$/, '');
 const ADMIN_PHONE        = process.env.ADMIN_PHONE        || '';
@@ -1304,6 +1308,15 @@ const contextoBotWhats = new AsyncLocalStorage();
 // não sair do saldo (pagoPix) — mas NÃO é conversa do WhatsApp: `painelPago`
 // mantém as consultas só do WhatsApp fechadas e o preço normal do painel.
 const noContextoWhats = () => { const c = contextoBotWhats.getStore(); return !!c && !c.painelPago; };
+// Conversa do @consultar em andamento: guarda o telefone de quem está nela. Só
+// o que vai para ESSE telefone sai pelo 22; alerta ao dono ou aviso a parceiro
+// disparado no meio da consulta continua no 21.
+const conversaConsultar = new AsyncLocalStorage();
+const noNumeroDoConsultar = (phone, fn) => conversaConsultar.run(chaveTelefone(phone), fn);
+function zapiPara(phone) {
+  const chave = conversaConsultar.getStore();
+  return chave && chaveTelefone(phone) === chave ? ZAPI_CONSULTAR : ZAPI_AVISOS;
+}
 const cacheMarcaTelefone = new Map();
 // Só troca quando TODAS as contas com esse telefone são do mesmo parceiro
 // (dele ou de clientes dele); telefone do dono e dos avisos fica sempre MC.
@@ -1341,12 +1354,13 @@ async function marcaPorTelefone(phone) {
 // opcoes.marca === false mantém a MC (mensagens da própria parceria, que vão
 // para o parceiro falando da MC).
 async function sendWhatsApp(phone, message, opcoes = {}) {
-  if (!ZAPI_INSTANCE_ID || !ZAPI_TOKEN || !phone) return false;
+  const zapi = zapiPara(phone);
+  if (!zapi.id || !zapi.token || !phone) return false;
   const formatted = formatWhatsAppPhone(phone);
   if (opcoes.marca !== false) message = comMarca(message, await marcaPorTelefone(phone));
   try {
     const r = await fetch(
-      `https://api.z-api.io/instances/${ZAPI_INSTANCE_ID}/token/${ZAPI_TOKEN}/send-text`,
+      `https://api.z-api.io/instances/${zapi.id}/token/${zapi.token}/send-text`,
       {
         method: 'POST',
         headers: {
@@ -1382,7 +1396,8 @@ async function notifyAdminNewQuery(user, service, price, params) {
 }
 
 async function sendWhatsAppPdf(phone, pdfBuffer, fileName, caption, opcoes = {}) {
-  if (!ZAPI_INSTANCE_ID || !ZAPI_TOKEN || !phone) return false;
+  const zapi = zapiPara(phone);
+  if (!zapi.id || !zapi.token || !phone) return false;
   const formatted = formatWhatsAppPhone(phone);
   if (opcoes.marca !== false) {
     const marca = await marcaPorTelefone(phone);
@@ -1391,7 +1406,7 @@ async function sendWhatsAppPdf(phone, pdfBuffer, fileName, caption, opcoes = {})
   }
   try {
     const r = await fetch(
-      `https://api.z-api.io/instances/${ZAPI_INSTANCE_ID}/token/${ZAPI_TOKEN}/send-document/pdf`,
+      `https://api.z-api.io/instances/${zapi.id}/token/${zapi.token}/send-document/pdf`,
       {
         method: 'POST',
         headers: {
@@ -1419,12 +1434,13 @@ async function sendWhatsAppPdf(phone, pdfBuffer, fileName, caption, opcoes = {})
 }
 
 async function sendWhatsAppImage(phone, base64Png, caption, opcoes = {}) {
-  if (!ZAPI_INSTANCE_ID || !ZAPI_TOKEN || !phone) return false;
+  const zapi = zapiPara(phone);
+  if (!zapi.id || !zapi.token || !phone) return false;
   const formatted = formatWhatsAppPhone(phone);
   if (opcoes.marca !== false) caption = comMarca(caption, await marcaPorTelefone(phone));
   try {
     const r = await fetch(
-      `https://api.z-api.io/instances/${ZAPI_INSTANCE_ID}/token/${ZAPI_TOKEN}/send-image`,
+      `https://api.z-api.io/instances/${zapi.id}/token/${zapi.token}/send-image`,
       {
         method: 'POST',
         headers: {
@@ -22314,9 +22330,14 @@ function depoisDaResposta(promessa) {
 // por instância do servidor, e só mexe se estiver diferente.
 let zapiRecebidasConferido = false;
 async function garantirWebhookRecebidasZapi() {
-  if (zapiRecebidasConferido || !ZAPI_INSTANCE_ID || !ZAPI_TOKEN) return;
-  const base = `https://api.z-api.io/instances/${ZAPI_INSTANCE_ID}/token/${ZAPI_TOKEN}`;
+  if (zapiRecebidasConferido || !ZAPI_CONSULTAR.id || !ZAPI_CONSULTAR.token) return;
+  const base = `https://api.z-api.io/instances/${ZAPI_CONSULTAR.id}/token/${ZAPI_CONSULTAR.token}`;
   const headers = { 'Content-Type': 'application/json', ...(ZAPI_CLIENT_TOKEN ? { 'Client-Token': ZAPI_CLIENT_TOKEN } : {}) };
+  // Final do telefone conectado em cada número, para conferir pelo log.
+  for (const [nome, z] of [['avisos', ZAPI_AVISOS], ['consultar/campanhas', ZAPI_CONSULTAR]]) {
+    const d = await fetch(`https://api.z-api.io/instances/${z.id}/token/${z.token}/device`, { headers }).then(r => r.json()).catch(() => null);
+    console.log(`[zapi] número de ${nome}: final ${String(d?.phone || '?').slice(-4)}`);
+  }
   const me = await fetch(`${base}/me`, { headers }).then(r => r.json()).catch(() => null);
   if (!me) return;
   if (me.receivedCallbackUrl !== ZAPI_RECEBIDAS_URL) {
@@ -22713,7 +22734,7 @@ async function executarConsultaBot(phone, chave, user, serviceId, params, pagoPi
   }
   const j = saida.json && typeof saida.json === 'object' ? saida.json : {};
   if (j.pending) {
-    await sendWhatsApp(phone, `⏳ ${j.result?.mensagem || 'Pedido registrado. O resultado chega aqui no WhatsApp quando sair.'}`);
+    await sendWhatsApp(phone, `⏳ ${j.result?.mensagem || 'Pedido registrado.'}\n\nQuando sair, o resultado chega no seu WhatsApp pelo nosso número de avisos, (21) 96000-2496.`);
     return { tipo: 'pendente', queryId: j.queryId || null, serviceId };
   }
   if (j.html_token) {
@@ -22742,7 +22763,13 @@ async function devolverPixRepetida(tabela, ped, queryId) {
 // Pagamento de um pedido do WhatsApp: confere no Mercado Pago e, aprovado, roda
 // a consulta. Claim atômico (PENDENTE → EXECUTANDO): webhook repetido e cron
 // juntos nunca rodam a consulta duas vezes.
+// Tudo o que o pedido manda ao cliente sai pelo número do @consultar.
 async function processarPagamentoWhats(gatewayId) {
+  const p = await pool.query(`SELECT phone FROM whatsapp_pedidos WHERE gateway_id=$1`, [String(gatewayId)]);
+  return noNumeroDoConsultar(p.rows[0]?.phone, () => executarPagamentoWhats(gatewayId));
+}
+
+async function executarPagamentoWhats(gatewayId) {
   const r = await pool.query(`SELECT * FROM whatsapp_pedidos WHERE gateway_id=$1`, [String(gatewayId)]);
   const ped = r.rows[0];
   if (!ped || ped.status !== 'PENDENTE') return;
@@ -22854,9 +22881,9 @@ async function conferirPedidosWhats() {
     }
     await pool.query(`UPDATE whatsapp_pedidos SET status='ERRO', refund_status=$2, erro='Não saiu no fornecedor.' WHERE id=$1`,
       [w.id, devolvido ? 'DEVOLVIDO' : 'FALHOU']);
-    await sendWhatsApp(w.phone, devolvido
+    await noNumeroDoConsultar(w.phone, () => sendWhatsApp(w.phone, devolvido
       ? `O pedido WhatsApp #${w.id} (${w.params?.chassi ? 'chassi' : 'placa'} ${refBot(w.params)}) não saiu. O PIX de ${fmtMoneyBRL(w.valor)} foi devolvido automaticamente.`
-      : `O pedido WhatsApp #${w.id} (${w.params?.chassi ? 'chassi' : 'placa'} ${refBot(w.params)}) não saiu e não consegui devolver o PIX automaticamente — fale com o suporte.`).catch(() => {});
+      : `O pedido WhatsApp #${w.id} (${w.params?.chassi ? 'chassi' : 'placa'} ${refBot(w.params)}) não saiu e não consegui devolver o PIX automaticamente — fale com o suporte.`)).catch(() => {});
   }
 }
 
@@ -23515,7 +23542,7 @@ async function processarMensagemBot(phone, texto) {
 app.post('/api/webhooks/zapi', async (req, res) => {
   const event = req.body;
   // Diagnóstico do @consultar (08/11/2026): o que a Z-API manda, sem o texto.
-  console.log(`[zapi webhook] type=${event?.type} ct=${req.headers['content-type']} token=${req.query.token ? (req.query.token === ZAPI_RECEBIDAS_TOKEN ? 'ok' : 'errado') : 'sem'} fone=…${String(event?.phone || '').slice(-4)} fromMe=${event?.fromMe} grupo=${event?.isGroup} inst=${event?.instanceId === ZAPI_INSTANCE_ID ? 'nossa' : event?.instanceId ? 'outra' : 'sem'}`);
+  console.log(`[zapi webhook] type=${event?.type} ct=${req.headers['content-type']} token=${req.query.token ? (req.query.token === ZAPI_RECEBIDAS_TOKEN ? 'ok' : 'errado') : 'sem'} fone=…${String(event?.phone || '').slice(-4)} fromMe=${event?.fromMe} grupo=${event?.isGroup} inst=${event?.instanceId === ZAPI_CONSULTAR.id ? 'nossa' : event?.instanceId ? 'outra' : 'sem'}`);
   if (!event || event.type !== 'ReceivedCallback') return res.sendStatus(200);
   try {
     const phone      = event.phone || '';
@@ -23544,9 +23571,9 @@ app.post('/api/webhooks/zapi', async (req, res) => {
     // waitingMessage) e volta depois com ele, no mesmo messageId.
     const nova = ins.rows.length > 0 || !messageId;
     const autentica = req.query.token === ZAPI_RECEBIDAS_TOKEN
-      && (!event.instanceId || event.instanceId === ZAPI_INSTANCE_ID);
+      && (!event.instanceId || event.instanceId === ZAPI_CONSULTAR.id);
     if (nova && autentica && msgType === 'text' && !event.fromMe && !event.isGroup && !event.isNewsletter && !event.broadcast)
-      depoisDaResposta(processarMensagemBot(phone, event.text?.message || ''));
+      depoisDaResposta(noNumeroDoConsultar(phone, () => processarMensagemBot(phone, event.text?.message || '')));
   } catch (err) {
     console.error('Webhook Z-API erro:', err.message);
   }
